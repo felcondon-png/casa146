@@ -76,8 +76,19 @@
     return JSON.stringify(merged);
   }
 
+  // Gastos del proyecto: se combinan por id; gana la versión editada más recientemente (un pago eliminado queda marcado)
+  function mergeGastos(cloudVal, localVal){
+    let c=[], l=[];
+    try{ c=JSON.parse(cloudVal||'[]')||[]; }catch(e){}
+    try{ l=JSON.parse(localVal||'[]')||[]; }catch(e){}
+    const m=new Map();
+    c.forEach(g=>m.set(g.id,g));
+    l.forEach(g=>{ const o=m.get(g.id); if(!o||(g.u||0)>(o.u||0)) m.set(g.id,g); });
+    return JSON.stringify([...m.values()].sort((a,b)=>(a.fecha||'').localeCompare(b.fecha||'')||a.id-b.id));
+  }
+
   // Objetos (proyectos, plan de compras, alias de proveedores): se combinan y manda la nube
-  const OBJ_KEYS = ['mat_projects','mat_plan','mat_prov_alias'];
+  const OBJ_KEYS = ['mat_projects','mat_plan','mat_prov_alias','mat_presup','mat_partidas'];
   function mergeObjs(cloudVal, localVal){
     let c={}, l={};
     try{ c=JSON.parse(cloudVal||'{}')||{}; }catch(e){}
@@ -93,7 +104,7 @@
       const cloudListsWin = ce > le, localListsWin = le > ce;
       if(cloudListsWin) localStorage.setItem('mat_lists_epoch', String(ce));
       if(localListsWin) await cloudSet('mat_lists_epoch', String(le));
-      const keys = ['mat_purchases','mat_prods','mat_cats','mat_provs','mat_apikey',...OBJ_KEYS];
+      const keys = ['mat_purchases','mat_prods','mat_cats','mat_provs','mat_apikey','mat_gastos',...OBJ_KEYS];
       for(const key of keys){
         const cloudVal = await cloudGet(key);
         const localVal = localStorage.getItem(key);
@@ -109,6 +120,7 @@
           } else {
             const merged = key==='mat_purchases'
               ? mergePurchases(cloudVal, localVal)
+              : key==='mat_gastos' ? mergeGastos(cloudVal, localVal)
               : OBJ_KEYS.includes(key) ? mergeObjs(cloudVal, localVal)
               : cloudListsWin ? cloudVal
               : (localListsWin && localVal) ? localVal
@@ -132,6 +144,13 @@
         setSyncStatus('ok');
         if(merged === local) return;   // es el eco de lo que este equipo acaba de guardar
         localStorage.setItem('mat_purchases', merged);
+        if(window._onCloudChange) window._onCloudChange();
+      });
+      cloudListen('mat_gastos', val=>{
+        const local = localStorage.getItem('mat_gastos');
+        const merged = mergeGastos(val, local);
+        if(merged === local) return;
+        localStorage.setItem('mat_gastos', merged);
         if(window._onCloudChange) window._onCloudChange();
       });
 
@@ -468,6 +487,41 @@ select.need{border-color:#f59e0b !important;color:#fbbf24 !important}
   .topbar-logo>span:not(.pill){display:none}   /* en celular el nombre de la app cede su lugar al selector de proyecto */
 }
 
+/* ── v2.3: gastos y presupuesto ── */
+.gp-table,.pg-table{table-layout:auto;min-width:860px}
+.gp-table td,.pg-table td{white-space:normal;vertical-align:top;overflow:visible;font-size:13px}
+.gp-name{cursor:pointer}
+.gp-group td{background:var(--bg3);font-size:12px;border-top:1px solid var(--border2)}
+.gp-row.gp-sub .gp-name{font-size:12px;color:var(--text2);padding-left:14px}
+.gp-row.open td{background:rgba(59,130,246,.07)}
+.gp-detail td{background:var(--bg2);padding:10px 14px}
+.gp-in{width:100%;max-width:140px;padding:5px 8px;background:var(--bg3);border:0.5px solid var(--border2);border-radius:6px;color:var(--text);font-family:'DM Mono',monospace;font-size:12px;text-align:right;outline:none}
+.gp-in:focus{border-color:var(--accent)}
+.gp-bar{height:7px;background:var(--bg3);border-radius:4px;overflow:hidden;margin-top:5px}
+.gp-bar>div{height:100%;border-radius:4px}
+.gp-neg{color:#f87171;font-weight:600}
+.gp-banner{border-color:rgba(59,130,246,.4)}
+.gp-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.pg-row.edit input,.pg-row.edit select{width:100%;padding:5px 7px;background:var(--bg3);border:0.5px solid var(--border2);border-radius:6px;color:var(--text);font-size:12px;margin-bottom:4px}
+.pg-table td.c-act{white-space:nowrap}
+@media(max-width:720px){
+  .gp-table,.pg-table{min-width:0;display:block}
+  .gp-table thead,.pg-table thead{display:none}
+  .gp-table tbody,.pg-table tbody{display:block}
+  .gp-table tr.gp-row,.pg-table tr.pg-row{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;padding:12px 10px;border-bottom:1px solid var(--border2)}
+  .gp-table tr.gp-group{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:4px 10px;padding:10px;margin-top:10px;background:var(--bg3);border-radius:8px}
+  .gp-table tr.gp-group td{background:transparent;border:none}
+  .gp-table tr.gp-group td:first-child{grid-column:1/-1}
+  .gp-table tr.gp-group td:empty{display:none}
+  #gStats .stat-val{font-size:clamp(15px,4.6vw,22px)}
+  .gp-table tr.gp-detail{display:block}
+  .gp-table td,.pg-table td{display:block;padding:0;border:none;width:auto !important}
+  .gp-table td[data-l]::before,.pg-table td[data-l]::before{content:attr(data-l);display:block;font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:.05em;margin-bottom:2px;font-family:'DM Sans',sans-serif}
+  .gp-table td.c-prod,.pg-table td.c-prod,.pg-table td.c-act{grid-column:1/-1}
+  .gp-table td.c-prod::before,.pg-table td.c-prod::before,.gp-table tr.gp-group td:first-child::before{display:none}
+  .gp-in{max-width:none}
+}
+
 /* ── RESPONSIVE ── (el bloque para celular va al final de la hoja de estilos) */
 
 /* ── TOAST ── */
@@ -588,7 +642,7 @@ select.need{border-color:#f59e0b !important;color:#fbbf24 !important}
       <select class="proj-sel" id="projectSel" title="Cambiar de proyecto" onchange="switchProject(this.value)"></select>
     </div>
     <div class="topbar-right">
-      <span class="ver" title="Versión de la app">v2.2</span>
+      <span class="ver" title="Versión de la app">v2.4</span>
       <span class="user-badge" id="userBadge"></span>
       <span id="syncDot" title="Sin conexión" style="width:8px;height:8px;border-radius:50%;background:#6b7280;display:inline-block;margin-right:4px;transition:background .4s"></span>
       <button class="logout-btn" onclick="doLogout()">Salir</button>
@@ -601,6 +655,7 @@ select.need{border-color:#f59e0b !important;color:#fbbf24 !important}
     <button class="nav-btn" onclick="goPage('historial',this)">Historial</button>
     <button class="nav-btn" onclick="goPage('comprar',this)">Dónde comprar</button>
     <button class="nav-btn" onclick="goPage('plan',this)">Plan de compras</button>
+    <button class="nav-btn" onclick="goPage('gastos',this)">Gastos y presupuesto</button>
     <button class="nav-btn" onclick="goPage('resumen',this)">Resumen</button>
     <button class="nav-btn" onclick="goPage('config',this)">Configuración</button>
     <button class="nav-btn" onclick="goPage('admin',this)">Admin listas</button>
@@ -777,7 +832,58 @@ select.need{border-color:#f59e0b !important;color:#fbbf24 !important}
         </div>
         <div class="stat-grid" id="plStats" style="margin:1rem 0 0"></div>
       </div>
+      <div class="card" id="plExp">
+        <div class="card-title">Compras consolidadas por producto — <span id="plExpProj"></span></div>
+        <div class="dc-summary">Excel con todas las compras agrupadas por producto y por etapa: lo que se pidió al inicio, lo que se repuso después, el proveedor y el precio de referencia. Sirve para pedir de una vez lo que se va a necesitar. Se arma con las compras que hay en la app en este momento: vuelve a exportarlo cuando sigas registrando compras.</div>
+        <button class="btn" onclick="exportConsolidado()">Exportar consolidado (Excel)</button>
+      </div>
       <div id="plBody"></div>
+    </div>
+
+    <div id="page-gastos" class="page">
+      <div class="stat-grid" id="gStats"></div>
+      <div id="gBanner"></div>
+      <div class="card">
+        <div class="card-title">Presupuesto y gasto por partida — <span id="gProy"></span></div>
+        <div class="dc-summary">El gasto suma las <strong>compras de materiales</strong> de la app (con IVA) y los <strong>pagos</strong> que registras abajo (mano de obra, terreno, arquitectura, empalmes, bencina, oficina…). Toca una partida para ver sus pagos; escribe el presupuesto directo en la tabla.</div>
+        <div class="tbl-wrap">
+          <table class="gp-table">
+            <thead><tr><th>Partida</th><th style="width:150px">Presupuesto</th><th style="width:130px">Gastado</th><th style="width:130px">Saldo</th><th style="width:130px">Avance</th><th id="gRefTh" style="width:130px">Casa 146 pagó</th></tr></thead>
+            <tbody id="gpBody"></tbody>
+          </table>
+        </div>
+        <div class="gp-actions"><button class="btn btn-sm" onclick="gAddPartida()">＋ Nueva partida</button><button class="btn btn-sm" onclick="gCargarPresup()">Cargar presupuesto estimado (hoja 4)</button><button class="btn btn-sm" onclick="gExport()">Descargar Excel</button></div>
+      </div>
+      <div class="card">
+        <details id="gForm">
+          <summary class="card-title" style="cursor:pointer;margin-bottom:0">＋ Registrar un gasto <span class="proj-note" data-proj-note></span></summary>
+          <div class="form-grid-3" style="margin-top:14px">
+            <div class="field"><label>Fecha del pago</label><input type="date" id="gfFecha"></div>
+            <div class="field"><label>Monto pagado ($, total)</label><input type="text" inputmode="numeric" id="gfMonto" placeholder="0" onblur="this.value=numIn(this.value)?numIn(this.value).toLocaleString('es-CL'):''"></div>
+            <div class="field"><label>Medio de pago</label><select id="gfMedio"><option>transferencia</option><option>tarjeta</option><option>efectivo</option><option>vale vista</option><option>cheque</option><option>otro</option></select></div>
+            <div class="field"><label>Detalle</label><input type="text" id="gfDet" placeholder="ej: anticipo mano de obra" onblur="gGuess()"></div>
+            <div class="field"><label>Partida</label><select id="gfPart"></select></div>
+            <div class="field"><label>Proveedor / a quién se pagó</label><input type="text" id="gfProv" list="gProvList" placeholder="opcional" onblur="gGuess()"></div>
+          </div>
+          <div class="field" style="margin-top:10px"><label>Comentario</label><input type="text" id="gfCom" placeholder="opcional"></div>
+          <datalist id="gProvList"></datalist>
+          <div style="margin-top:14px"><button class="btn btn-primary" onclick="gGuardar()">Guardar gasto</button></div>
+        </details>
+      </div>
+      <div class="card">
+        <div class="card-title">Pagos registrados</div>
+        <div class="dc-controls">
+          <input type="text" id="gfSearch" placeholder="🔍 Buscar detalle, proveedor, comentario…" oninput="gFiltroSoon()">
+          <select id="gfPartFilter" onchange="_gLimit=100;renderGPagos()"></select>
+        </div>
+        <div class="tbl-wrap">
+          <table class="pg-table">
+            <thead><tr><th style="width:92px">Fecha</th><th>Detalle</th><th style="width:190px">Partida</th><th style="width:150px">Proveedor</th><th style="width:100px">Medio</th><th style="width:110px">Monto</th><th style="width:76px"></th></tr></thead>
+            <tbody id="gpgBody"></tbody>
+          </table>
+        </div>
+        <div class="hist-foot" id="gpgFoot"></div>
+      </div>
     </div>
 
     <div id="page-resumen" class="page">
@@ -802,7 +908,7 @@ select.need{border-color:#f59e0b !important;color:#fbbf24 !important}
       <div class="stat-grid" id="statGrid"></div>
       <!-- Avance vs Presupuesto -->
       <div class="card">
-        <div class="card-title">Avance vs Presupuesto aseguradora</div>
+        <div class="card-title">Avance vs Presupuesto aseguradora <span class="dc-sub" id="presupNote"></span></div>
         <div id="presupChart"><div class="empty" style="padding:1rem">Sin datos</div></div>
       </div>
       <!-- Evolución temporal -->
@@ -899,7 +1005,7 @@ const INITIAL_PRODUCTS=_RAW.products;
 const INITIAL_CATS=_RAW.cats;
 const INITIAL_PROVS=_RAW.provs;
 // ── v2.1: utilidades de texto y fechas ──────────────────────────────────
-const APP_VERSION='2.2';
+const APP_VERSION='2.4';
 // Repara texto mal codificado (ELÃ‰CTRICO → ELÉCTRICO). No toca texto que ya está bien.
 function fixEnc(s){
   if(typeof s!=='string'||!/[\u00C2-\u00F4][\u0080-\u00BF]/.test(s)) return s;
@@ -1228,7 +1334,7 @@ async function analyzeImage(){
     });
     clearInterval(iv);pf.style.width='100%';
     const data=await resp.json();
-    if(data.error){throw new Error(data.error.message);}
+    if(data.error||!resp.ok){throw iaError(data.error||{},resp.status);}
     const text=data.content.map(i=>i.text||'').join('');
     let parsed;
     try{parsed=JSON.parse(text.replace(/```json|```/g,'').trim());}
@@ -1237,7 +1343,7 @@ async function analyzeImage(){
   }catch(err){
     clearInterval(iv);pb.style.display='none';document.getElementById('spinner').style.display='none';
     document.getElementById('analyzeBtn').style.display='inline-block';
-    toast('Error IA: '+err.message,'error');
+    toast(iaMsg(err),'error');
   }
 }
 
@@ -1894,6 +2000,7 @@ function renderResumen(){
   const PRESUPUESTO_CAT={"INSTALACION DE FAENA":6000000,"CIMIENTOS":18000000,"ESTRUCTURA":21300000,"REVESTIMIENTO":3000000,"TERMINACIONES":20000000,"ELECTRICIDAD":8300000,"SANITARIO":6000000,"COCINA":9000000,"BAÑOS":5000000,"CLIMA":4800000,"VARIOS":5000000,"ESCOMBROS":900000,"MANO DE OBRA":50000000};
   const gastoCat={};arr.forEach(p=>{const g=grupoPres(p.cat);gastoCat[g]=(gastoCat[g]||0)+p.total;});
   const presupCats=[...new Set([...Object.keys(PRESUPUESTO_CAT),...Object.keys(gastoCat)])];
+  document.getElementById('presupNote').textContent=currentProject===DEF_PROY?'':'· presupuesto de referencia de Casa 146; el de este proyecto está en "Gastos y presupuesto"';
   document.getElementById('presupChart').innerHTML=presupCats.map(cat=>{
     const presup=PRESUPUESTO_CAT[cat]||0;
     const gasto=gastoCat[cat]||0;
@@ -2518,7 +2625,7 @@ function today(){const d=new Date();return `${d.getFullYear()}-${String(d.getMon
 function toast(msg,type=''){
   const t=document.getElementById('toast');
   t.textContent=msg;t.className='toast show'+(type?' '+type:'');
-  setTimeout(()=>t.classList.remove('show'),3000);
+  clearTimeout(window._toastT);window._toastT=setTimeout(()=>t.classList.remove('show'),type==='error'&&msg.length>45?9000:3000);
 }
 
 // ── ADMIN LISTS ───────────────────────────────────────────────────────────
@@ -2621,7 +2728,7 @@ Solo incluye grupos donde hay REAL ambigüedad. Si un producto está solo, no lo
       })
     });
     const data=await resp.json();
-    if(data.error) throw new Error(data.error.message);
+    if(data.error||!resp.ok) throw iaError(data.error||{},resp.status);
     const text=data.content.map(i=>i.text||'').join('');
     let parsed;
     try{parsed=JSON.parse(text.replace(/```json|```/g,'').trim());}
@@ -2632,7 +2739,7 @@ Solo incluye grupos donde hay REAL ambigüedad. Si un producto está solo, no lo
   }catch(err){
     document.getElementById('detectSpinner').style.display='none';
     document.getElementById('detectBtn').style.display='inline-block';
-    toast('Error IA: '+err.message,'error');
+    toast(iaMsg(err),'error');
   }
 }
 
@@ -2706,7 +2813,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
 // v2.2 — Proyectos reales, depuración, "Dónde comprar" y Plan de compras
 // ══════════════════════════════════════════════════════════════════════════
 const DEF_PROY='casa146';
-const V22={"rules":[["flete|^envio|despacho","Flete / despacho","Servicios","FLETES Y SERVICIOS",0,"servicio",1],["placa compactadora","Arriendo placa compactadora (día)","Servicios","FLETES Y SERVICIOS",1,"día",1],["servicio bomba","Servicio bomba de hormigón","Hormigón","CIMIENTOS",0,"servicio",1],["^combustible|lubricante",null,"Gastos generales","GASTOS GENERALES",1,"un",1],["impresion o fotocopia|plotter planos",null,"Gastos generales","GASTOS GENERALES",1,"un",1],["bolsa reutilizable|papel higienico|aromatizante|pote salsas",null,"Gastos generales","GASTOS GENERALES",1,"un",1],["bolsas? basura|^b\\. basura|pack 90 bolsas|maxi saco",null,"Aseo y escombros","ESCOMBROS",1,"un",1],["cartucho gas|recarga de gas","Cartucho de gas (soplete)","Herramientas y consumibles","HERRAMIENTAS Y CONSUMIBLES",1,"un",1],["^gravilla","Gravilla","Áridos","ÁRIDOS",0,"m³",1],["^arena","Arena","Áridos","ÁRIDOS",0,"m³",1],["^bolones","Bolones","Áridos","ÁRIDOS",0,"m³",1],["^cemento m3","Hormigón premezclado","Hormigón","CIMIENTOS",0,"m³",1],["^cemento","Cemento saco 25 kg","Cemento",null,0,"saco",1],["^saco cal","Cal (saco)","Cemento",null,0,"saco",1],["bloque 19x19x38","Bloque cemento 19×19×38","Albañilería","MUROS",0,"un",1],["bloque liso","Bloque liso","Albañilería","MUROS",0,"un",1],["impermeabilizante sika|latex aditivo",null,"Albañilería","MUROS",0,"un",1],["desmoldante","Desmoldante madera tineta 16 L","Albañilería","MUROS",0,"tineta",1],["fierro a-63 10|barras de fierro de 10","Fierro A63 10 mm × 6 m","Fierro",null,0,"barra",1],["fierro a-63 8x8","Fierro A63 8 mm × 6 m","Fierro",null,0,"barra",1],["fierro a-63 6mm","Fierro A63 6 mm × 6 m","Fierro",null,0,"barra",1],["malla acma( std\\.?)? c-0?92|^malla acma$","Malla Acma C-92 2,5×5 m","Fierro",null,0,"malla",1],["malla cierro","Malla cierro Acma 1G 1,85×3 m galvanizada","Fierro","CERCO",0,"malla",1],["cadenas de 15x20","Cadena Acma 15×20 4,5 m","Fierro",null,0,"un",1],["pilar acma","Pilar Acma 15×15 3,4 m","Fierro",null,0,"un",1],["alambre negro recocido n18 5k","Alambre negro N°18 rollo 5 kg","Fierro",null,0,"rollo",1],["rollo alambre negro 18 25kg","Alambre negro N°18 rollo 25 kg","Fierro",null,0,"rollo",1],["rollo alambre negro 18 kg","Alambre negro N°18 (kg)","Fierro",null,0,"kg",1],["alambre negr recocido n14 10k","Alambre negro N°14 rollo 10 kg","Fierro",null,0,"rollo",1],["alambre negr reco n14 disp 1k","Alambre negro N°14 1 kg","Fierro",null,0,"kg",1],["soldadura electrodo|electrodo aci","Electrodo soldadura 3/32 (kg)","Fierro",null,0,"kg",1],["perfil c estr 2x4x0[ .]85mm 6m","Metalcon C estructural 2×4×0,85 6 m","Metalcon","TABIQUES",0,"perfil",1],["perfil u estr 2x4x0[ .]85mm 6m","Metalcon U estructural 2×4×0,85 6 m","Metalcon","TABIQUES",0,"perfil",1],["perfil c estr 2x4x0\\.85mm 2\\.5m","Metalcon C estructural 2×4×0,85 2,5 m","Metalcon","TABIQUES",0,"perfil",1],["perfil u estr 2x4x0\\.85mm 3m","Metalcon U estructural 2×4×0,85 3 m","Metalcon","TABIQUES",0,"perfil",1],["perfil c estr 2x3|perfil c 2x3","Metalcon C estructural 2×3×0,85 6 m","Metalcon",null,0,"perfil",1],["perfil u estr 2x3","Metalcon U estructural 2×3×0,85 6 m","Metalcon",null,0,"perfil",1],["estrutura omega","Metalcon omega 35×38 6 m","Metalcon",null,0,"perfil",1],["perfil metal 40x18|portante cielo","Portante cielo 40×18×0,5 6 m","Metalcon","CIELO",0,"perfil",1],["perfil esq met 30x30","Esquinero metálico 30×30 2,4 m","Metalcon",null,0,"perfil",1],["tirante 70x0\\.85","Tirante Metalcon 70×0,85 (rollo)","Metalcon","TABIQUES",0,"rollo",1],["osb estructural 9\\.5","OSB estructural 9,5 mm 1,22×2,44","Planchas",null,0,"plancha",1],["osb estructural 11","OSB estructural 11 mm 1,22×2,44","Planchas",null,0,"plancha",1],["yesocarton reb 10mm","Yeso-cartón BR 10 mm 1,2×2,4","Planchas",null,0,"plancha",1],["yeso ?carton rh","Yeso-cartón RH 12,5 mm 1,2×2,4","Planchas",null,0,"plancha",1],["plancha fibro lisa 5mm|pl lisa fibrocemento 5mm","Fibrocemento liso 5 mm 1,2×2,4","Planchas",null,0,"plancha",1],["terciado film","Terciado film 18 mm 1,22×2,44","Planchas",null,0,"plancha",1],["plancha lisa zincalum","Zincalum liso 0,35×950×2000","Planchas",null,0,"plancha",1],["panel sip.*eps 102","Panel SIP 125 mm (OSB 11,1 + EPS 102) 1,22×2,44","SIP","SIP",0,"panel",1],["panel sip.*eps 78","Panel SIP 100 mm (OSB 11,1 + EPS 78) 1,22×2,44","SIP","SIP",0,"panel",1],["lana poliester 55mm 2\\.4x15","Lana poliéster 55 mm 2,4×15 m","Aislación",null,0,"rollo",1],["lana poliester 55mm 0\\.6x10","Lana poliéster 55 mm 0,6×10 m","Aislación",null,0,"rollo",1],["volcanwrap","Membrana Volcanwrap muro 75 m²","Aislación","REVESTIMIENTO",0,"rollo",1],["membr grau","Membrana asfáltica gravillada 4 kg × 10 m","Techumbre","TECHUMBRE",0,"rollo",1],["membr lisa","Membrana asfáltica lisa 3 mm × 10 m","Techumbre","TECHUMBRE",0,"rollo",1],["polietileno neg 4x25","Polietileno negro 4×25 m","Plásticos",null,0,"rollo",1],["polietileno trans 4x25","Polietileno transparente 4×25 m","Plásticos",null,0,"rollo",1],["polietileno tr 4x5","Polietileno transparente 4×5 m","Plásticos",null,0,"rollo",1],["manga negra",null,"Plásticos",null,0,"rollo",1],["revo panel ra50-106/2\\.9","Revo Panel RA50-106 2,9 m","Revestimiento exterior","REVESTIMIENTO",0,"un",1],["revo panel ra50-106/3\\.8","Revo Panel RA50-106 3,8 m","Revestimiento exterior","REVESTIMIENTO",0,"un",1],["perfil inicio eco","Perfil inicio Eco (106)","Revestimiento exterior","REVESTIMIENTO",0,"un",1],["perfil esq exterior","Perfil esquina exterior (106)","Revestimiento exterior","REVESTIMIENTO",0,"un",1],["perfil esq interior","Perfil esquina interior (106)","Revestimiento exterior","REVESTIMIENTO",0,"un",1],["madera de 2x3 en bruto|pino dimensiona\\w* verde 2x3|2x3x3\\.2 mt pino dimensionado verde","Pino dimensionado verde 2×3 3,2 m","Madera",null,0,"pieza",1],["pino cuarton dim ver\\w 3x3","Pino cuartón verde 3×3 3,2 m","Madera",null,0,"pieza",1],["pino cuarton dim ver\\w 4x4","Pino cuartón verde 4×4 3,2 m","Madera",null,0,"pieza",1],["madera tapa 1x4|pino tapas? canteada 1x4|1x4x3\\.2 mt pino dimensionado verde","Pino tapa 1×4 3,2 m","Madera",null,0,"pieza",1],["cert pino cepillado 1x8|1x8x3\\.2 mt pino cepillado seco|pino cepillado seco 1x8","Pino cepillado seco 1×8 3,2 m","Madera",null,0,"pieza",1],["1x10x3\\.2 mt pino cepillado seco","Pino cepillado seco 1×10 3,2 m","Madera",null,0,"pieza",1],["1x6x3\\.2 mt pino cepillado seco","Pino cepillado seco 1×6 3,2 m","Madera",null,0,"pieza",1],["1x5x3\\.2 mt pino cepillado seco","Pino cepillado seco 1×5 3,2 m","Madera",null,0,"pieza",1],["2x8x3\\.2 mt pino cepillado seco","Pino cepillado seco 2×8 3,2 m","Madera",null,0,"pieza",1],["2x6x3\\.2 mt pino dimensionado verde","Pino dimensionado verde 2×6 3,2 m","Madera",null,0,"pieza",1],["viga estructural pino radiata 2x8x4\\.88","Viga pino radiata 2×8 4,88 m","Madera",null,0,"pieza",1],["viga estructural pino radiata 2x8x4mt","Viga pino radiata 2×8 4 m","Madera",null,0,"pieza",1],["pino impregnado bruto 2x2","Pino impregnado bruto 2×2 3,2 m","Madera",null,0,"pieza",1],["pino impregnado cepillado 2x2","Pino impregnado cepillado 2×2 3,2 m","Madera",null,0,"pieza",1],["machambrado","Machihembrado 1×5 3,2 m","Madera",null,0,"pieza",1],["^pino 2$","Pino Con Con «PINO 2» (medida sin registrar)","Madera",null,0,"pieza",1],["^pino 1$","Pino Con Con «PINO 1» (medida sin registrar)","Madera",null,0,"pieza",1],["guardapolvo 3 4x3","Guardapolvo finger 3/4×3 c/chaflán","Madera","PISO",0,"pieza",1],["guardapolvo 3 4x2","Guardapolvo finger 3/4×2 c/chaflán","Madera","PISO",0,"pieza",1],["tornillo autoperforante c(on)? alas","Tornillo autoperforante con alas (caja 100)","Fijaciones","FIJACIONES",0,"caja",1],["caja 50und tornillo autoperforante (punta|pta) bro","Tornillo autoperforante punta broca (caja 50)","Fijaciones","FIJACIONES",0,"caja",1],["caja 100und tornillo autoperforante hex","Tornillo autoperforante hexagonal (caja 100)","Fijaciones","FIJACIONES",0,"caja",1],["display 1000und tornillo drywall autoperfor","Tornillo drywall autoperforante (display 1000)","Fijaciones","FIJACIONES",0,"display",1],["caja 50und perno anclaje","Perno anclaje c/tuerca y golilla (caja 50)","Fijaciones","FIJACIONES",0,"caja",1],["caja 20und perno anclaje","Perno anclaje c/tuerca y golilla (caja 20)","Fijaciones","FIJACIONES",0,"caja",1],["display 4und perno anclaje","Perno anclaje c/tuerca y golilla (display 4)","Fijaciones","FIJACIONES",0,"display",1],["^clavo 4|bolsa clavo 4 corriente","Clavo corriente 4\" (kg)","Fijaciones","FIJACIONES",0,"kg",1],["^clavo +2 y 1/2","Clavo corriente 2½\" (kg)","Fijaciones","FIJACIONES",0,"kg",1],["^puntas ph 2","Punta atornillador PH2","Herramientas y consumibles","HERRAMIENTAS Y CONSUMIBLES",1,"un",1],["tornillo crs 2\"","Tornillo CRS 2\" (unidad)","Fijaciones","FIJACIONES",0,"un",1],["display 2und pomel","Pomel 5/8","Cerrajería","PORTÓN",0,"un",2],["^pomel 5/8","Pomel 5/8","Cerrajería","PORTÓN",0,"un",1],["tornillo|clavo|perno|grapa|golilla|tuerca|bolsa punta",null,"Fijaciones","FIJACIONES",0,"un",1],["disco 25u corte inox","Disco corte metal/inox 4½\"","Herramientas y consumibles","HERRAMIENTAS Y CONSUMIBLES",1,"un",25],["disco corte 4\\.5\"|disco corte metal 41/2|disco corte acero inox 4-1/2","Disco corte metal/inox 4½\"","Herramientas y consumibles","HERRAMIENTAS Y CONSUMIBLES",1,"un",1],["disco corte metal 14|disco corte metal 355mm","Disco corte metal 14\" (355 mm)","Herramientas y consumibles","HERRAMIENTAS Y CONSUMIBLES",1,"un",1],["^disco 7-1/4","Disco sierra circular 7¼\"","Herramientas y consumibles","HERRAMIENTAS Y CONSUMIBLES",1,"un",1],["guante cabritilla","Guante cabritilla sin forro (par)","Herramientas y consumibles","HERRAMIENTAS Y CONSUMIBLES",1,"par",1],["^disco|broca|guante|marcador|huaipe|escobillon|^balde|barrehojas|lija (al agua|metal|fierro|de banda)",null,"Herramientas y consumibles","HERRAMIENTAS Y CONSUMIBLES",1,"un",1],["tubo conduit 20mm 3mt|tira conduit 20mm x 3","Tubo conduit 20 mm × 3 m","Eléctrico","ELÉCTRICO",0,"tira",1],["^pack condu","Pack tubos conduit 20 mm × 3 m","Eléctrico","ELÉCTRICO",0,"pack",1],["tubo conduit 16mm","Tubo conduit 16 mm × 3 m","Eléctrico","ELÉCTRICO",0,"tira",1],["tubo conduit 25mm","Tubo conduit 25 mm × 3 m","Eléctrico","ELÉCTRICO",0,"tira",1],["pack 10 sal caja pvc cond 20m","Salida de caja conduit 20 mm","Eléctrico","ELÉCTRICO",0,"un",10],["salidas conduit pvc 20|salida caja conduit 20mm","Salida de caja conduit 20 mm","Eléctrico","ELÉCTRICO",0,"un",1],["pack 10 sal caja pvc cond 25m","Salida de caja conduit 25 mm","Eléctrico","ELÉCTRICO",0,"un",10],["cable.*(l/h|h07z1).*1\\.5","Cable libre halógeno H07Z1-K 1,5 mm² rollo 100 m","Eléctrico","ELÉCTRICO",0,"rollo",1],["cable.*(l/h|h07z1).*2\\.5","Cable libre halógeno H07Z1-K 2,5 mm² rollo 100 m","Eléctrico","ELÉCTRICO",0,"rollo",1],["cinta electrica","Cinta aisladora 19 mm × 18 m","Eléctrico","ELÉCTRICO",0,"un",1],["enchufe|^ench\\.|interruptor|^int\\.|cable|conduit|tablero|lamicuide|protector led|panel led|ferrul|terminal punta|idrobox|falso polo|caja pvc emb|caja estanca|piloto led|chasis|cordon artefacto|conector conico|alambre galvanizado",null,"Eléctrico","ELÉCTRICO",0,"un",1],["tubo ppr 20mm","Tubo PPR 20 mm × 6 m PN-20","Agua potable (PPR)","HIDRÁULICO",0,"tira",1],["tubo ppr 32mm","Tubo PPR 32 mm × 6 m PN-16","Agua potable (PPR)","HIDRÁULICO",0,"tira",1],["ppr codo 20x90|codo 90 pp-rct beta 20","Codo PPR 20 mm 90°","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["ppr cod\\w* 32x90|codo 90 pp-rct beta 32","Codo PPR 32 mm 90°","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["ppr copla 20mm","Copla PPR 20 mm","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["ppr copla 32mm","Copla PPR 32 mm","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["ppr copla reduccion 32x20","Copla reducción PPR 32×20","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["ppr tee generico 20mm","Tee PPR 20 mm","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["tee generico 32mm","Tee PPR 32 mm","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["ppr tapon 20mm","Tapón PPR 20 mm","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["llave de paso crom ppr|ppr llave de paso beta 20","Llave de paso PPR 20 mm cromada","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["ppr|pp-?rct|^per terminal|llave a/inox",null,"Agua potable (PPR)","HIDRÁULICO",0,"un",1],["pvc de 110 sanitario|tubo pvc s 110","Tubo PVC sanitario 110 mm × 6 m","Alcantarillado (PVC)","SANITARIO",0,"tira",1],["tubo pvc-s 75","Tubo PVC sanitario 75 mm × 6 m","Alcantarillado (PVC)","SANITARIO",0,"tira",1],["tubo pvc-s 50","Tubo PVC sanitario 50 mm × 6 m","Alcantarillado (PVC)","SANITARIO",0,"tira",1],["codo sanitario 90 110|codo pvc-s 110mmx87","Codo PVC sanitario 110 mm 87,5°","Alcantarillado (PVC)","SANITARIO",0,"un",1],["codo pvc-s 110mm 450","Codo PVC sanitario 110 mm 45°","Alcantarillado (PVC)","SANITARIO",0,"un",1],["codo pvc-s 75mmx87","Codo PVC sanitario 75 mm 87,5°","Alcantarillado (PVC)","SANITARIO",0,"un",1],["codo pvc-s 75mmx450","Codo PVC sanitario 75 mm 45°","Alcantarillado (PVC)","SANITARIO",0,"un",1],["codo sanitario 90 50|codo pvc-s 50mmx87|codo pvc 50x87\\.5 sanitario","Codo PVC sanitario 50 mm 87,5°","Alcantarillado (PVC)","SANITARIO",0,"un",1],["codo sanitario 45 50","Codo PVC sanitario 50 mm 45°","Alcantarillado (PVC)","SANITARIO",0,"un",1],["codo pvc-p 900 50mm","Codo PVC presión 50 mm 90°","Alcantarillado (PVC)","SANITARIO",0,"un",1],["codo pvc-p 450 50mm","Codo PVC presión 50 mm 45°","Alcantarillado (PVC)","SANITARIO",0,"un",1],["tee pvc 50x50mm sanitario","Tee PVC sanitario 50×50","Alcantarillado (PVC)","SANITARIO",0,"un",1],["reduccion pvc(-s)? 110x75","Reducción PVC sanitario 110×75","Alcantarillado (PVC)","SANITARIO",0,"un",1],["vinilit 240|adhesivo tradicional 240","Adhesivo PVC 240 cc","Alcantarillado (PVC)","SANITARIO",0,"un",1],["aconcret? modulo 60x60","Cámara Aconcret módulo 60×60","Alcantarillado (PVC)","SANITARIO",0,"un",1],["aconcret? modulo 60x11","Cámara Aconcret módulo 60×11","Alcantarillado (PVC)","SANITARIO",0,"un",1],["aconcret? modulo 60x30","Cámara Aconcret módulo 60×30","Alcantarillado (PVC)","SANITARIO",0,"un",1],["tapa camara circular 60","Cámara Aconcret tapa circular 60 cm","Alcantarillado (PVC)","SANITARIO",0,"un",1],["tapa camara 90","Cámara Aconcret tapa circular 90 cm","Alcantarillado (PVC)","SANITARIO",0,"un",1],["sifon flexible corrugado","Sifón flexible corrugado 1¼–1½","Alcantarillado (PVC)",null,0,"un",1],["geotextil","Geotextil (m lineal)","Alcantarillado (PVC)","SANITARIO",0,"m",1],["pvc|sanitario|^modulo 80|fosa septica|pileta|canaleta",null,"Alcantarillado (PVC)","SANITARIO",0,"un",1],["adhesivo porcelanato|bekron.*(da |doble accion)","Adhesivo porcelanato saco 25 kg","Adhesivos cerámicos","PISO",0,"saco",1],["adhesivo ceramica|bekron standar|oferta bekron","Adhesivo cerámica saco 25 kg","Adhesivos cerámicos","PISO",0,"saco",1],["befrague gris 5 ?kg","Fragüe gris 5 kg","Adhesivos cerámicos","PISO",0,"un",1],["befrague (blanco|gris) 1 ?kg","Fragüe 1 kg","Adhesivos cerámicos","PISO",0,"un",1],["living anthracite","Porcelanato Living Anthracite 60×60 RT","Porcelanato","PISO",0,"m²",1],["espaciador multifun 1\\.5|separador de ceramica 1\\.5","Separadores cerámica 1,5 mm (300 un)","Adhesivos cerámicos","PISO",0,"bolsa",1],["pint latex extracubr blanco","Látex extracubriente blanco 4 gal","Pintura","PINTURA",0,"tineta",1],["masilla base saco 25","Masilla base saco 25 kg","Pintura","PINTURA",0,"saco",1],["pasta muro f-15","Pasta muro F-15 25 kg","Pintura","PINTURA",0,"tineta",1],["cinta enmascarar pintar 2 48mm","Cinta enmascarar 48 mm × 40 m","Pintura","PINTURA",0,"un",1],["cinta enmascara\\w* pintar 24mm","Cinta enmascarar 24 mm × 40 m","Pintura","PINTURA",0,"un",1],["rodillo.*termofusionado.*fibra 20mm","Rodillo 9\" termofusionado fibra 20 mm","Pintura","PINTURA",0,"un",1],["rodillo.*termofusionado.*fibra 6mm","Rodillo 9\" termofusionado fibra 6 mm","Pintura",null,0,"un",1],["brocha|rodillo|cinta enmascarar|pint|latex|barniz|protector stain|anticorr|acrizinc|aguarras|diluyente|cerestain|^tierra|carton corrugado|lija madera|cinta f/v",null,"Pintura","PINTURA",0,"un",1],["soudaflex 620","Sellador poliuretano Soudaflex 620 negro","Sellantes y adhesivos","SELLANTES Y ADHESIVOS",0,"un",1],["silicona bano y cocina","Silicona baño y cocina blanca","Sellantes y adhesivos","SELLANTES Y ADHESIVOS",0,"un",1],["silicona multiproposito","Silicona multipropósito construcción blanca","Sellantes y adhesivos","SELLANTES Y ADHESIVOS",0,"un",1],["espuma (expansiva|de poliuretano)","Espuma expansiva poliuretano","Sellantes y adhesivos","SELLANTES Y ADHESIVOS",0,"un",1],["silicona|sellador|adhesivo montaje|totaltech|cola fria|impermeabilizante|latex aditivo|cinta para ducto|cinta emb",null,"Sellantes y adhesivos","SELLANTES Y ADHESIVOS",0,"un",1]],"cats":["INSTALACIÓN DE FAENA","CIMIENTOS","ÁRIDOS","FIERRO","SIP","MUROS","TABIQUES","TECHUMBRE","MADERA","FIJACIONES","SANITARIO","HIDRÁULICO","ELÉCTRICO","REVESTIMIENTO","CIELO","PISO","PUERTAS","PINTURA","SELLANTES Y ADHESIVOS","BAÑOS","COCINA","CLIMA","QUINCHO","ESTACIONAMIENTO Y ENTRADA","CERCO","PORTÓN","HERRAMIENTAS Y CONSUMIBLES","FLETES Y SERVICIOS","GASTOS GENERALES","ESCOMBROS"],"group":{"INSTALACIÓN DE FAENA":"INSTALACION DE FAENA","CIMIENTOS":"CIMIENTOS","ÁRIDOS":"CIMIENTOS","FIERRO":"ESTRUCTURA","SIP":"ESTRUCTURA","MUROS":"ESTRUCTURA","TABIQUES":"ESTRUCTURA","TECHUMBRE":"ESTRUCTURA","MADERA":"ESTRUCTURA","FIJACIONES":"ESTRUCTURA","SANITARIO":"SANITARIO","HIDRÁULICO":"SANITARIO","ELÉCTRICO":"ELECTRICIDAD","REVESTIMIENTO":"REVESTIMIENTO","CIELO":"TERMINACIONES","PISO":"TERMINACIONES","PUERTAS":"TERMINACIONES","PINTURA":"TERMINACIONES","SELLANTES Y ADHESIVOS":"TERMINACIONES","BAÑOS":"BAÑOS","COCINA":"COCINA","CLIMA":"CLIMA","QUINCHO":"OBRAS EXTERIORES","ESTACIONAMIENTO Y ENTRADA":"OBRAS EXTERIORES","CERCO":"OBRAS EXTERIORES","PORTÓN":"OBRAS EXTERIORES","HERRAMIENTAS Y CONSUMIBLES":"VARIOS","FLETES Y SERVICIOS":"VARIOS","GASTOS GENERALES":"VARIOS","ESCOMBROS":"ESCOMBROS"},"merge":{"CIMIENTO":"CIMIENTOS","CIMIENTOS":"CIMIENTOS","Tabiques":"TABIQUES","MURO":"MUROS","ÁRIDO":"ÁRIDOS","INSTALACION DE FAENA":"INSTALACIÓN DE FAENA","PORTON":"PORTÓN","ENTRADA":"ESTACIONAMIENTO Y ENTRADA","ESTACIONAMIENTO":"ESTACIONAMIENTO Y ENTRADA"}};
+const V22={"rules":[["caja 100und tornillo cabeza lenteja autoperforante 8 y 1/2","Tornillo lenteja autoperforante 8 × 1/2","Fijaciones","FIJACIONES",0,"un",100],["tornillo cabeza lenteja autoperforante 8 y 1/2","Tornillo lenteja autoperforante 8 × 1/2","Fijaciones","FIJACIONES",0,"un",1],["brocha sintetica monoblock 3x11","Brocha sintética monoblock 3×11 Nexxo Atlas","Pintura","PINTURA",0,"un",1],["^tierra (color roja|rojo)","Tierra color roja 1 kg","Pintura","PINTURA",0,"un",1],["flete|^envio|despacho","Flete / despacho","Servicios","FLETES Y SERVICIOS",0,"servicio",1],["placa compactadora","Arriendo placa compactadora (día)","Servicios","FLETES Y SERVICIOS",1,"día",1],["servicio bomba","Servicio bomba de hormigón","Hormigón","CIMIENTOS",0,"servicio",1],["^combustible|lubricante",null,"Gastos generales","GASTOS GENERALES",1,"un",1],["impresion o fotocopia|plotter planos",null,"Gastos generales","GASTOS GENERALES",1,"un",1],["bolsa reutilizable|papel higienico|aromatizante|pote salsas",null,"Gastos generales","GASTOS GENERALES",1,"un",1],["bolsas? basura|^b\\. basura|pack 90 bolsas|maxi saco",null,"Aseo y escombros","ESCOMBROS",1,"un",1],["cartucho gas|recarga de gas","Cartucho de gas (soplete)","Herramientas y consumibles","HERRAMIENTAS Y CONSUMIBLES",1,"un",1],["^gravilla","Gravilla","Áridos","ÁRIDOS",0,"m³",1],["^arena","Arena","Áridos","ÁRIDOS",0,"m³",1],["^bolones","Bolones","Áridos","ÁRIDOS",0,"m³",1],["^cemento m3","Hormigón premezclado","Hormigón","CIMIENTOS",0,"m³",1],["^cemento","Cemento saco 25 kg","Cemento",null,0,"saco",1],["^saco cal","Cal (saco)","Cemento",null,0,"saco",1],["bloque 19x19x38","Bloque cemento 19×19×38","Albañilería","MUROS",0,"un",1],["bloque liso","Bloque liso","Albañilería","MUROS",0,"un",1],["impermeabilizante sika|latex aditivo",null,"Albañilería","MUROS",0,"un",1],["desmoldante","Desmoldante madera tineta 16 L","Albañilería","MUROS",0,"tineta",1],["fierro a-63 10|barras de fierro de 10","Fierro A63 10 mm × 6 m","Fierro",null,0,"barra",1],["fierro a-63 8x8","Fierro A63 8 mm × 6 m","Fierro",null,0,"barra",1],["fierro a-63 6mm","Fierro A63 6 mm × 6 m","Fierro",null,0,"barra",1],["malla acma( std\\.?)? c-0?92|^malla acma$","Malla Acma C-92 2,5×5 m","Fierro",null,0,"malla",1],["malla cierro","Malla cierro Acma 1G 1,85×3 m galvanizada","Fierro","CERCO",0,"malla",1],["cadenas de 15x20","Cadena Acma 15×20 4,5 m","Fierro",null,0,"un",1],["pilar acma","Pilar Acma 15×15 3,4 m","Fierro",null,0,"un",1],["alambre negro recocido n18 5k","Alambre negro N°18","Fierro",null,0,"kg",5],["rollo alambre negro 18 25kg","Alambre negro N°18","Fierro",null,0,"kg",25],["rollo alambre negro 18 kg","Alambre negro N°18","Fierro",null,0,"kg",1],["alambre negr recocido n14 10k","Alambre negro N°14","Fierro",null,0,"kg",10],["alambre negr reco n14 disp 1k","Alambre negro N°14","Fierro",null,0,"kg",1],["soldadura electrodo|electrodo aci","Electrodo soldadura 3/32 (kg)","Fierro",null,0,"kg",1],["perfil c estr 2x4x0[ .]85mm 6m","Metalcon C estructural 2×4×0,85 6 m","Metalcon","TABIQUES",0,"perfil",1],["perfil u estr 2x4x0[ .]85mm 6m","Metalcon U estructural 2×4×0,85 6 m","Metalcon","TABIQUES",0,"perfil",1],["perfil c estr 2x4x0\\.85mm 2\\.5m","Metalcon C estructural 2×4×0,85 2,5 m","Metalcon","TABIQUES",0,"perfil",1],["perfil u estr 2x4x0\\.85mm 3m","Metalcon U estructural 2×4×0,85 3 m","Metalcon","TABIQUES",0,"perfil",1],["perfil c estr 2x3|perfil c 2x3","Metalcon C estructural 2×3×0,85 6 m","Metalcon",null,0,"perfil",1],["perfil u estr 2x3","Metalcon U estructural 2×3×0,85 6 m","Metalcon",null,0,"perfil",1],["estrutura omega","Metalcon omega 35×38 6 m","Metalcon",null,0,"perfil",1],["perfil metal 40x18|portante cielo","Portante cielo 40×18×0,5 6 m","Metalcon","CIELO",0,"perfil",1],["perfil esq met 30x30","Esquinero metálico 30×30 2,4 m","Metalcon",null,0,"perfil",1],["tirante 70x0\\.85","Tirante Metalcon 70×0,85 (rollo)","Metalcon","TABIQUES",0,"rollo",1],["osb estructural 9\\.5","OSB estructural 9,5 mm 1,22×2,44","Planchas",null,0,"plancha",1],["osb estructural 11","OSB estructural 11 mm 1,22×2,44","Planchas",null,0,"plancha",1],["yesocarton reb 10mm","Yeso-cartón BR 10 mm 1,2×2,4","Planchas",null,0,"plancha",1],["yeso ?carton rh","Yeso-cartón RH 12,5 mm 1,2×2,4","Planchas",null,0,"plancha",1],["plancha fibro lisa 5mm|pl lisa fibrocemento 5mm","Fibrocemento liso 5 mm 1,2×2,4","Planchas",null,0,"plancha",1],["terciado film","Terciado film 18 mm 1,22×2,44","Planchas",null,0,"plancha",1],["plancha lisa zincalum","Zincalum liso 0,35×950×2000","Planchas",null,0,"plancha",1],["panel sip.*eps 102","Panel SIP 125 mm (OSB 11,1 + EPS 102) 1,22×2,44","SIP","SIP",0,"panel",1],["panel sip.*eps 78","Panel SIP 100 mm (OSB 11,1 + EPS 78) 1,22×2,44","SIP","SIP",0,"panel",1],["lana poliester 55mm 2\\.4x15","Lana poliéster 55 mm","Aislación",null,0,"m²",36],["lana poliester 55mm 0\\.6x10","Lana poliéster 55 mm","Aislación",null,0,"m²",6],["volcanwrap","Membrana Volcanwrap muro 75 m²","Aislación","REVESTIMIENTO",0,"rollo",1],["membr grau","Membrana asfáltica gravillada 4 kg × 10 m","Techumbre","TECHUMBRE",0,"rollo",1],["membr lisa","Membrana asfáltica lisa 3 mm × 10 m","Techumbre","TECHUMBRE",0,"rollo",1],["polietileno neg 4x25","Polietileno negro 4×25 m","Plásticos",null,0,"rollo",1],["polietileno trans 4x25","Polietileno transparente 4×25 m","Plásticos",null,0,"rollo",1],["polietileno tr 4x5","Polietileno transparente 4×5 m","Plásticos",null,0,"rollo",1],["manga negra",null,"Plásticos",null,0,"rollo",1],["revo panel ra50-106/2\\.9","Revo Panel RA50-106 2,9 m","Revestimiento exterior","REVESTIMIENTO",0,"un",1],["revo panel ra50-106/3\\.8","Revo Panel RA50-106 3,8 m","Revestimiento exterior","REVESTIMIENTO",0,"un",1],["perfil inicio eco","Perfil inicio Eco (106)","Revestimiento exterior","REVESTIMIENTO",0,"un",1],["perfil esq exterior","Perfil esquina exterior (106)","Revestimiento exterior","REVESTIMIENTO",0,"un",1],["perfil esq interior","Perfil esquina interior (106)","Revestimiento exterior","REVESTIMIENTO",0,"un",1],["madera de 2x3 en bruto|pino dimensiona\\w* verde 2x3|2x3x3\\.2 mt pino dimensionado verde","Pino dimensionado verde 2×3 3,2 m","Madera",null,0,"pieza",1],["pino cuarton dim ver\\w 3x3","Pino cuartón verde 3×3 3,2 m","Madera",null,0,"pieza",1],["pino cuarton dim ver\\w 4x4","Pino cuartón verde 4×4 3,2 m","Madera",null,0,"pieza",1],["madera tapa 1x4|pino tapas? canteada 1x4|1x4x3\\.2 mt pino dimensionado verde","Pino tapa 1×4 3,2 m","Madera",null,0,"pieza",1],["cert pino cepillado 1x8|1x8x3\\.2 mt pino cepillado seco|pino cepillado seco 1x8","Pino cepillado seco 1×8 3,2 m","Madera",null,0,"pieza",1],["1x10x3\\.2 mt pino cepillado seco","Pino cepillado seco 1×10 3,2 m","Madera",null,0,"pieza",1],["1x6x3\\.2 mt pino cepillado seco","Pino cepillado seco 1×6 3,2 m","Madera",null,0,"pieza",1],["1x5x3\\.2 mt pino cepillado seco","Pino cepillado seco 1×5 3,2 m","Madera",null,0,"pieza",1],["2x8x3\\.2 mt pino cepillado seco","Pino cepillado seco 2×8 3,2 m","Madera",null,0,"pieza",1],["2x6x3\\.2 mt pino dimensionado verde","Pino dimensionado verde 2×6 3,2 m","Madera",null,0,"pieza",1],["viga estructural pino radiata 2x8x4\\.88","Viga pino radiata 2×8 4,88 m","Madera",null,0,"pieza",1],["viga estructural pino radiata 2x8x4mt","Viga pino radiata 2×8 4 m","Madera",null,0,"pieza",1],["pino impregnado bruto 2x2","Pino impregnado bruto 2×2 3,2 m","Madera",null,0,"pieza",1],["pino impregnado cepillado 2x2","Pino impregnado cepillado 2×2 3,2 m","Madera",null,0,"pieza",1],["machambrado","Machihembrado 1×5 3,2 m","Madera",null,0,"pieza",1],["^pino 2$","Pino Con Con «PINO 2» (medida sin registrar)","Madera",null,0,"pieza",1],["^pino 1$","Pino Con Con «PINO 1» (medida sin registrar)","Madera",null,0,"pieza",1],["guardapolvo 3 4x3","Guardapolvo finger 3/4×3 c/chaflán","Madera","PISO",0,"pieza",1],["guardapolvo 3 4x2","Guardapolvo finger 3/4×2 c/chaflán","Madera","PISO",0,"pieza",1],["tornillo autoperforante c(on)? alas","Tornillo autoperforante con alas (caja 100)","Fijaciones","FIJACIONES",0,"caja",1],["caja 50und tornillo autoperforante (punta|pta) bro","Tornillo autoperforante punta broca (caja 50)","Fijaciones","FIJACIONES",0,"caja",1],["caja 100und tornillo autoperforante hex","Tornillo autoperforante hexagonal (caja 100)","Fijaciones","FIJACIONES",0,"caja",1],["display 1000und tornillo drywall autoperfor","Tornillo drywall autoperforante (display 1000)","Fijaciones","FIJACIONES",0,"display",1],["caja 50und perno anclaje","Perno anclaje c/tuerca y golilla","Fijaciones","FIJACIONES",0,"un",50],["caja 20und perno anclaje","Perno anclaje c/tuerca y golilla","Fijaciones","FIJACIONES",0,"un",20],["display 4und perno anclaje","Perno anclaje c/tuerca y golilla","Fijaciones","FIJACIONES",0,"un",4],["^clavo 4|bolsa clavo 4 corriente","Clavo corriente 4\" (kg)","Fijaciones","FIJACIONES",0,"kg",1],["^clavo +2 y 1/2","Clavo corriente 2½\" (kg)","Fijaciones","FIJACIONES",0,"kg",1],["^puntas ph 2","Punta atornillador PH2","Herramientas y consumibles","HERRAMIENTAS Y CONSUMIBLES",1,"un",1],["tornillo crs 2\"","Tornillo CRS 2\" (unidad)","Fijaciones","FIJACIONES",0,"un",1],["display 2und pomel","Pomel 5/8","Cerrajería","PORTÓN",0,"un",2],["^pomel 5/8","Pomel 5/8","Cerrajería","PORTÓN",0,"un",1],["tornillo|clavo|perno|grapa|golilla|tuerca|bolsa punta",null,"Fijaciones","FIJACIONES",0,"un",1],["disco 25u corte inox","Disco corte metal/inox 4½\"","Herramientas y consumibles","HERRAMIENTAS Y CONSUMIBLES",1,"un",25],["disco corte 4\\.5\"|disco corte metal 41/2|disco corte acero inox 4-1/2","Disco corte metal/inox 4½\"","Herramientas y consumibles","HERRAMIENTAS Y CONSUMIBLES",1,"un",1],["disco corte metal 14|disco corte metal 355mm","Disco corte metal 14\" (355 mm)","Herramientas y consumibles","HERRAMIENTAS Y CONSUMIBLES",1,"un",1],["^disco 7-1/4","Disco sierra circular 7¼\"","Herramientas y consumibles","HERRAMIENTAS Y CONSUMIBLES",1,"un",1],["guante cabritilla","Guante cabritilla sin forro (par)","Herramientas y consumibles","HERRAMIENTAS Y CONSUMIBLES",1,"par",1],["^disco|broca|guante|marcador|huaipe|escobillon|^balde|barrehojas|lija (al agua|metal|fierro|de banda)",null,"Herramientas y consumibles","HERRAMIENTAS Y CONSUMIBLES",1,"un",1],["tubo conduit 20mm 3mt|tira conduit 20mm x 3","Tubo conduit 20 mm × 3 m","Eléctrico","ELÉCTRICO",0,"tira",1],["^pack condu","Tubo conduit 20 mm × 3 m","Eléctrico","ELÉCTRICO",0,"tira",9],["^conduit de 32","Tubo conduit 32 mm × 6 m","Eléctrico","ELÉCTRICO",0,"tira",1],["tubo conduit 16mm","Tubo conduit 16 mm × 3 m","Eléctrico","ELÉCTRICO",0,"tira",1],["tubo conduit 25mm","Tubo conduit 25 mm × 3 m","Eléctrico","ELÉCTRICO",0,"tira",1],["pack 10 sal caja pvc cond 20m","Salida de caja conduit 20 mm","Eléctrico","ELÉCTRICO",0,"un",10],["salidas conduit pvc 20|salida caja conduit 20mm","Salida de caja conduit 20 mm","Eléctrico","ELÉCTRICO",0,"un",1],["pack 10 sal caja pvc cond 25m","Salida de caja conduit 25 mm","Eléctrico","ELÉCTRICO",0,"un",10],["cable.*(l/h|h07z1).*1\\.5","Cable libre halógeno H07Z1-K 1,5 mm² rollo 100 m","Eléctrico","ELÉCTRICO",0,"rollo",1],["cable.*(l/h|h07z1).*2\\.5","Cable libre halógeno H07Z1-K 2,5 mm² rollo 100 m","Eléctrico","ELÉCTRICO",0,"rollo",1],["cinta electrica","Cinta aisladora 19 mm × 18 m","Eléctrico","ELÉCTRICO",0,"un",1],["enchufe|^ench\\.|interruptor|^int\\.|cable|conduit|tablero|lamicuide|protector led|panel led|ferrul|terminal punta|idrobox|falso polo|caja pvc emb|caja estanca|piloto led|chasis|cordon artefacto|conector conico|alambre galvanizado",null,"Eléctrico","ELÉCTRICO",0,"un",1],["tubo ppr 20mm","Tubo PPR 20 mm × 6 m PN-20","Agua potable (PPR)","HIDRÁULICO",0,"tira",1],["ppr de 32 en 3 metros","Tubo PPR 32 mm","Agua potable (PPR)","HIDRÁULICO",0,"m",3],["tubo ppr 32mm","Tubo PPR 32 mm","Agua potable (PPR)","HIDRÁULICO",0,"m",6],["ppr codo h[ei] 20x1 ?2|codo pp-?rct beta 20 x 1/2","Codo PPR 20 mm rosca 1/2\"","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["ppr codo 20x90|codo 90 pp-rct beta 20","Codo PPR 20 mm 90°","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["ppr cod\\w* 32x90|codo 90 pp-rct beta 32","Codo PPR 32 mm 90°","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["ppr copla 20mm","Copla PPR 20 mm","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["ppr copla 32mm","Copla PPR 32 mm","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["ppr copla reduccion 32x20","Copla reducción PPR 32×20","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["ppr tee generico 20mm","Tee PPR 20 mm","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["tee generico 32mm","Tee PPR 32 mm","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["ppr tapon 20mm","Tapón PPR 20 mm","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["llave de paso crom ppr|ppr llave de paso beta 20","Llave de paso PPR 20 mm cromada","Agua potable (PPR)","HIDRÁULICO",0,"un",1],["ppr|pp-?rct|^per terminal|llave a/inox",null,"Agua potable (PPR)","HIDRÁULICO",0,"un",1],["pvc de 110 sanitario|tubo pvc s 110","Tubo PVC sanitario 110 mm × 6 m","Alcantarillado (PVC)","SANITARIO",0,"tira",1],["tubo pvc-s 75","Tubo PVC sanitario 75 mm × 6 m","Alcantarillado (PVC)","SANITARIO",0,"tira",1],["tubo pvc-s 50","Tubo PVC sanitario 50 mm × 6 m","Alcantarillado (PVC)","SANITARIO",0,"tira",1],["codo sanitario 90 110|codo pvc-s 110mmx87","Codo PVC sanitario 110 mm 87,5°","Alcantarillado (PVC)","SANITARIO",0,"un",1],["codo pvc-s 110mm 450","Codo PVC sanitario 110 mm 45°","Alcantarillado (PVC)","SANITARIO",0,"un",1],["codo pvc-s 75mmx87","Codo PVC sanitario 75 mm 87,5°","Alcantarillado (PVC)","SANITARIO",0,"un",1],["codo pvc-s 75mmx450","Codo PVC sanitario 75 mm 45°","Alcantarillado (PVC)","SANITARIO",0,"un",1],["codo sanitario 90 50|codo pvc-s 50mmx87|codo pvc 50x87\\.5 sanitario","Codo PVC sanitario 50 mm 87,5°","Alcantarillado (PVC)","SANITARIO",0,"un",1],["codo sanitario 45 50","Codo PVC sanitario 50 mm 45°","Alcantarillado (PVC)","SANITARIO",0,"un",1],["codo pvc-p 900 50mm","Codo PVC presión 50 mm 90°","Alcantarillado (PVC)","SANITARIO",0,"un",1],["codo pvc-p 450 50mm","Codo PVC presión 50 mm 45°","Alcantarillado (PVC)","SANITARIO",0,"un",1],["tee pvc 50x50mm sanitario","Tee PVC sanitario 50×50","Alcantarillado (PVC)","SANITARIO",0,"un",1],["reduccion pvc(-s)? 110x75","Reducción PVC sanitario 110×75","Alcantarillado (PVC)","SANITARIO",0,"un",1],["vinilit 240|adhesivo tradicional 240","Adhesivo PVC 240 cc","Alcantarillado (PVC)","SANITARIO",0,"un",1],["aconcret? modulo 60x60","Cámara Aconcret módulo 60×60","Alcantarillado (PVC)","SANITARIO",0,"un",1],["aconcret? modulo 60x11","Cámara Aconcret módulo 60×11","Alcantarillado (PVC)","SANITARIO",0,"un",1],["aconcret? modulo 60x30","Cámara Aconcret módulo 60×30","Alcantarillado (PVC)","SANITARIO",0,"un",1],["tapa camara circular 60","Cámara Aconcret tapa circular 60 cm","Alcantarillado (PVC)","SANITARIO",0,"un",1],["tapa camara 90","Cámara Aconcret tapa circular 90 cm","Alcantarillado (PVC)","SANITARIO",0,"un",1],["sifon flexible corrugado","Sifón flexible corrugado 1¼–1½","Alcantarillado (PVC)",null,0,"un",1],["geotextil","Geotextil (m lineal)","Alcantarillado (PVC)","SANITARIO",0,"m",1],["pvc|sanitario|^modulo 80|fosa septica|pileta|canaleta",null,"Alcantarillado (PVC)","SANITARIO",0,"un",1],["adhesivo porcelanato|bekron.*(da |doble accion)","Adhesivo porcelanato saco 25 kg","Adhesivos cerámicos","PISO",0,"saco",1],["adhesivo ceramica|bekron standar|oferta bekron","Adhesivo cerámica saco 25 kg","Adhesivos cerámicos","PISO",0,"saco",1],["befrague gris 5 ?kg","Fragüe gris","Adhesivos cerámicos","PISO",0,"kg",5],["befrague gris 1 ?kg","Fragüe gris","Adhesivos cerámicos","PISO",0,"kg",1],["befrague blanco 1 ?kg","Fragüe blanco","Adhesivos cerámicos","PISO",0,"kg",1],["living anthracite","Porcelanato Living Anthracite 60×60 RT","Porcelanato","PISO",0,"m²",1],["espaciador multifun 1\\.5|separador de ceramica 1\\.5","Separadores cerámica 1,5 mm (300 un)","Adhesivos cerámicos","PISO",0,"bolsa",1],["pint latex extracubr blanco","Látex extracubriente blanco 4 gal","Pintura","PINTURA",0,"tineta",1],["masilla base saco 25","Masilla base saco 25 kg","Pintura","PINTURA",0,"saco",1],["pasta muro f-15","Pasta muro F-15 25 kg","Pintura","PINTURA",0,"tineta",1],["cinta enmascarar pintar 2 48mm","Cinta enmascarar 48 mm × 40 m","Pintura","PINTURA",0,"un",1],["cinta enmascara\\w* pintar 24mm","Cinta enmascarar 24 mm × 40 m","Pintura","PINTURA",0,"un",1],["rodillo.*termofusionado.*fibra 20mm","Rodillo 9\" termofusionado fibra 20 mm","Pintura","PINTURA",0,"un",1],["rodillo.*termofusionado.*fibra 6mm","Rodillo 9\" termofusionado fibra 6 mm","Pintura",null,0,"un",1],["brocha|rodillo|cinta enmascarar|pint|latex|barniz|protector stain|anticorr|acrizinc|aguarras|diluyente|cerestain|^tierra|carton corrugado|lija madera|cinta f/v",null,"Pintura","PINTURA",0,"un",1],["soudaflex 620","Sellador poliuretano Soudaflex 620 negro","Sellantes y adhesivos","SELLANTES Y ADHESIVOS",0,"un",1],["silicona bano y cocina","Silicona baño y cocina blanca","Sellantes y adhesivos","SELLANTES Y ADHESIVOS",0,"un",1],["silicona multiproposito","Silicona multipropósito construcción blanca","Sellantes y adhesivos","SELLANTES Y ADHESIVOS",0,"un",1],["espuma (expansiva|de poliuretano)","Espuma expansiva poliuretano","Sellantes y adhesivos","SELLANTES Y ADHESIVOS",0,"un",1],["silicona|sellador|adhesivo montaje|totaltech|cola fria|impermeabilizante|latex aditivo|cinta para ducto|cinta emb",null,"Sellantes y adhesivos","SELLANTES Y ADHESIVOS",0,"un",1]],"cats":["INSTALACIÓN DE FAENA","CIMIENTOS","ÁRIDOS","FIERRO","SIP","MUROS","TABIQUES","TECHUMBRE","MADERA","FIJACIONES","SANITARIO","HIDRÁULICO","ELÉCTRICO","REVESTIMIENTO","CIELO","PISO","PUERTAS","PINTURA","SELLANTES Y ADHESIVOS","BAÑOS","COCINA","CLIMA","QUINCHO","ESTACIONAMIENTO Y ENTRADA","CERCO","PORTÓN","HERRAMIENTAS Y CONSUMIBLES","FLETES Y SERVICIOS","GASTOS GENERALES","ESCOMBROS"],"group":{"INSTALACIÓN DE FAENA":"INSTALACION DE FAENA","CIMIENTOS":"CIMIENTOS","ÁRIDOS":"CIMIENTOS","FIERRO":"ESTRUCTURA","SIP":"ESTRUCTURA","MUROS":"ESTRUCTURA","TABIQUES":"ESTRUCTURA","TECHUMBRE":"ESTRUCTURA","MADERA":"ESTRUCTURA","FIJACIONES":"ESTRUCTURA","SANITARIO":"SANITARIO","HIDRÁULICO":"SANITARIO","ELÉCTRICO":"ELECTRICIDAD","REVESTIMIENTO":"REVESTIMIENTO","CIELO":"TERMINACIONES","PISO":"TERMINACIONES","PUERTAS":"TERMINACIONES","PINTURA":"TERMINACIONES","SELLANTES Y ADHESIVOS":"TERMINACIONES","BAÑOS":"BAÑOS","COCINA":"COCINA","CLIMA":"CLIMA","QUINCHO":"OBRAS EXTERIORES","ESTACIONAMIENTO Y ENTRADA":"OBRAS EXTERIORES","CERCO":"OBRAS EXTERIORES","PORTÓN":"OBRAS EXTERIORES","HERRAMIENTAS Y CONSUMIBLES":"VARIOS","FLETES Y SERVICIOS":"VARIOS","GASTOS GENERALES":"VARIOS","ESCOMBROS":"ESCOMBROS"},"merge":{"CIMIENTO":"CIMIENTOS","CIMIENTOS":"CIMIENTOS","Tabiques":"TABIQUES","MURO":"MUROS","ÁRIDO":"ÁRIDOS","INSTALACION DE FAENA":"INSTALACIÓN DE FAENA","PORTON":"PORTÓN","ENTRADA":"ESTACIONAMIENTO Y ENTRADA","ESTACIONAMIENTO":"ESTACIONAMIENTO Y ENTRADA"}};
 const V22_RULES=V22.rules.map(r=>[new RegExp(r[0]),r[1],r[2],r[3],!!r[4],r[5],r[6]]);
 const CATS_ORDER=V22.cats, CAT_GROUP=V22.group, CAT_MERGE=V22.merge;
 const CATCHALL=new Set(['MATERIALES','VARIOS','SIN CATEGORIA','']);
@@ -2786,7 +2893,7 @@ const PROV_RULES=[
   [/HIGUERILLAS|SANCHEZ Y C|MTS PUCHUNCAVI|^MAITENCILLO FH$/,'Ferretería Higuerillas'],
   [/RSMAQ/,'RSMAQ'],[/HISPANO CHILENA|^CHC$/,'CHC'],[/^MOSAICO/,'Mosaico'],[/ASSA ABLOY/,'Assa Abloy'],
   [/METCORP/,'MetCorp'],[/^GLA SERVICIOS/,'GLA Servicios'],[/MAUREIRA/,'Maderas Maureira'],[/^CON CON$/,'Maderas Con Con'],
-  [/^VERGARA$/,'Áridos Vergara'],[/^CNP( SPA)?$/,'CNP'],[/^COMERCIAL K( SPA)?$/,'Comercial K'],[/^TRANSEX$/,'Transex'],
+  [/^VERGARA$/,'Áridos Vergara'],[/^CNP( SPA)?$/,'CNP'],[/^(COMERCIAL K|MK)( SPA)?$/,'MK'],[/^TRANSEX$/,'Transex'],
   [/^FDV$/,'FDV'],[/^MERCADO LIBRE$/,'Mercado Libre'],[/^LAUTARO( SPA)?$/,'Lautaro'],[/^COPEC$/,'Copec'],[/^ATIKA$/,'Atika'],
 ];
 function getProvAlias(){return _objGet('mat_prov_alias',{});}
@@ -2901,14 +3008,14 @@ function buildDepuracion(){
         else{to=p.cat;why='';}
       }
     }
-    const pv=unifyProv(p.proveedor);
+    const pv=unifyProvP(p.proveedor,p.producto);
     if(to!==p.cat||pv!==p.proveedor)out.push({id:p.id,prod:p.producto,cat0:p.cat,cat:to,why,prov0:p.proveedor,prov:pv});
   });
   return out;
 }
 function downloadFullBackup(name){
   try{
-    const data={app:'casa146',version:APP_VERSION,fecha:new Date().toISOString(),compras:getAllPurchases(),categorias:getCats(),proveedores:getProvs(),proyectos:getProjects()};
+    const data={app:'casa146',version:APP_VERSION,fecha:new Date().toISOString(),compras:getAllPurchases(),categorias:getCats(),proveedores:getProvs(),proyectos:getProjects(),gastos:gAllRaw(),presupuesto:_objGet('mat_presup',{}),partidas_propias:_objGet('mat_partidas',{})};
     const a=document.createElement('a');
     a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));
     a.download=name+'_'+today()+'.json';document.body.appendChild(a);a.click();a.remove();
@@ -3063,6 +3170,7 @@ function renderPlan(){
   const pg=document.getElementById('page-plan');if(!pg||!pg.classList.contains('active'))return;
   const D=planData();
   document.getElementById('plProy').textContent=projName(currentProject);
+  renderPlanExp();
   const body=document.getElementById('plBody'),ctl=document.getElementById('plCtl');
   if(!D.ref){
     ctl.style.display='none';
@@ -3152,6 +3260,421 @@ window._onCloudChange=function(){
   if(a&&a.closest&&a.closest('#page-plan,#page-comprar'))return;
   if(id==='comprar')renderComprar();
   if(id==='plan')renderPlan();
+};
+
+// ══════════════════════════════════════════════════════════════════════════
+// v2.3 — Gastos del proyecto: presupuesto por partida, pagos que no son materiales
+// ══════════════════════════════════════════════════════════════════════════
+const V23={"partidas":[["Terreno","Terreno",146000000,null,146303221],["Legales y notaría","Terreno y legales",2500000,null,2602730],["Impuestos y contribuciones","Terreno y legales",620000,null,1399020],["Arquitectura","Proyecto y permisos",4500000,null,3571963],["Cálculo estructural","Proyecto y permisos",0,null,671303],["Proyecto sanitario","Proyecto y permisos",3474963,null,806300],["Proyecto eléctrico","Proyecto y permisos",null,null,35000],["Topografía","Proyecto y permisos",null,null,120000],["Permisos y derechos","Proyecto y permisos",2550000,null,1499865],["Empalme de agua","Urbanización",600000,null,547400],["Empalme eléctrico","Urbanización",900000,null,812669],["Movimiento de tierra","Obra",1200000,null,640220],["Hormigón","Obra",6000000,null,8679754],["Áridos","Obra",null,"Materiales de construcción",2499000],["Paneles SIP","Obra",7000000,null,4724174],["Materiales de construcción","Obra",52846462,null,42765036],["Revestimiento exterior","Obra",3000000,null,3279877],["Mano de obra","Obra",50000000,null,40500000],["Ventanas","Obra",10500000,null,12027335],["Puertas","Obra",null,"Materiales de construcción",2034450],["Muebles (cocina y clósets)","Obra",9400000,null,7000000],["Clima","Obra",4800000,null,2489960],["Gas y agua caliente","Obra",1450000,null,1202980],["Hojalatería","Obra",null,"Materiales de construcción",1629000],["Piscina","Obra",520541,null,0],["Fletes","Gastos de obra",null,"Materiales de construcción",162810],["Baño químico","Gastos de obra",null,null,1082900],["Retiro de escombros","Gastos de obra",null,"Materiales de construcción",510550],["Bencina","Gastos de obra",null,null,1840148],["Tijerales y beneficios","Gastos de obra",431622,null,1424684],["Oficina","Gastos generales",818580,null,2800000],["Contabilidad","Gastos generales",null,null,300000],["Cuentas de luz y agua","Gastos generales",1600000,null,95200],["Paisajismo y cerco vivo","Gastos generales",null,null,66605],["Marketing y venta","Venta",null,null,200000],["Post venta","Venta",6500000,null,0],["Otros gastos","Gastos generales",46019,null,63472]],"imp":[{"r":5,"f":"2025-09-26","m":2541,"d":"impresión planos","c":"","p":"Arquitectura","v":"Ferretería Higuerillas","t":"tarjeta"},{"r":6,"f":"2025-10-06","m":458333,"d":"asesoria legal","c":"pagado 33,3%","p":"Legales y notaría","v":"Maca Diez","t":"transferencia"},{"r":7,"f":"2025-10-14","m":1245000,"d":"impuesto al mutuo","c":"","p":"Impuestos y contribuciones","v":"SII","t":"tarjeta"},{"r":8,"f":"2025-10-14","m":15000,"d":"notaria","c":"","p":"Legales y notaría","v":"","t":"tarjeta"},{"r":9,"f":"2025-10-16","m":3360,"d":"estacionamiento","c":"","p":"Otros gastos","v":"","t":"tarjeta"},{"r":10,"f":"2025-10-16","m":29633310,"d":"terreno","c":"","p":"Terreno","v":"","t":"transferencia"},{"r":11,"f":"2025-10-21","m":120000,"d":"topografia","c":"","p":"Topografía","v":"quiroga","t":"transferencia"},{"r":12,"f":"2025-10-23","m":1463054,"d":"arquitectura","c":"pagado 40% uf 20/10/25 39.542","p":"Arquitectura","v":"JPGDLH","t":"transferencia"},{"r":13,"f":"2025-10-23","m":300000,"d":"proyecto sanitario","c":"pagado 40%","p":"Proyecto sanitario","v":"JPGDLH","t":"transferencia"},{"r":14,"f":"2025-10-23","m":41055,"d":"cerco vivo","c":"","p":"Paisajismo y cerco vivo","v":"vivero","t":"tarjeta"},{"r":15,"f":"2025-10-24","m":547400,"d":"empalme agua","c":"","p":"Empalme de agua","v":"Mayo construcciones","t":"transferencia"},{"r":16,"f":"2025-10-28","m":47500,"d":"notaria","c":"","p":"Legales y notaría","v":"","t":"transferencia"},{"r":17,"f":"2025-10-29","m":400000,"d":"oficina","c":"incluye mes de garantia","p":"Oficina","v":"","t":"transferencia"},{"r":18,"f":"2025-10-29","m":20780,"d":"DOM","c":"cip 146","p":"Permisos y derechos","v":"","t":"tarjeta"},{"r":19,"f":"2025-11-26","m":2045,"d":"DOM","c":"certificado numero 146","p":"Permisos y derechos","v":"","t":"tarjeta"},{"r":20,"f":"2025-12-03","m":200000,"d":"oficina","c":"diciembre","p":"Oficina","v":"","t":"transferencia"},{"r":21,"f":"2025-12-03","m":66850,"d":"bencina","c":"","p":"Bencina","v":"","t":"tarjeta"},{"r":22,"f":"2025-12-07","m":57595,"d":"bencina","c":"","p":"Bencina","v":"","t":"tarjeta"},{"r":23,"f":"2025-12-06","m":458333,"d":"asesoria legal","c":"pagado 33,3%","p":"Legales y notaría","v":"Maca Diez","t":"transferencia"},{"r":24,"f":"2025-12-10","m":66542,"d":"bencina","c":"","p":"Bencina","v":"","t":"tarjeta"},{"r":26,"f":"2025-12-21","m":350000,"d":"empalme electricidad","c":"anticipo 350.000","p":"Empalme eléctrico","v":"Gallardo","t":"transferencia"},{"r":27,"f":"2026-01-05","m":200000,"d":"oficina","c":"enero","p":"Oficina","v":"","t":"transferencia"},{"r":28,"f":"2026-01-13","m":25550,"d":"cerco vivo","c":"","p":"Paisajismo y cerco vivo","v":"riego","t":"tarjeta"},{"r":29,"f":"2026-01-13","m":17347,"d":"reunion arquitectura","c":"","p":"Arquitectura","v":"café","t":"tarjeta"},{"r":30,"f":"2026-01-19","m":3600,"d":"impresión planos","c":"","p":"Arquitectura","v":"","t":"tarjeta"},{"r":31,"f":"2026-01-19","m":3600,"d":"impresión planos","c":"","p":"Arquitectura","v":"","t":"tarjeta"},{"r":32,"f":"2026-01-30","m":110000,"d":"notaria","c":"","p":"Legales y notaría","v":"lascar","t":"transferencia"},{"r":33,"f":"2026-01-30","m":116669911,"d":"terreno","c":"","p":"Terreno","v":"","t":"vale vista"},{"r":34,"f":"2026-02-01","m":200000,"d":"oficina","c":"febrero","p":"Oficina","v":"","t":"transferencia"},{"r":35,"f":"2026-02-01","m":734515,"d":"arquitectura","c":"pagado 20% uf 01-02-25 39.703,5","p":"Arquitectura","v":"JPGDLH","t":"transferencia"},{"r":36,"f":"2026-02-03","m":300000,"d":"proyecto sanitario","c":"pagado 40%","p":"Proyecto sanitario","v":"JPGDLH","t":"transferencia"},{"r":37,"f":"2026-02-04","m":458333,"d":"asesoria legal","c":"pagado 33,3% final","p":"Legales y notaría","v":"Maca Diez","t":"transferencia"},{"r":38,"f":"2026-02-04","m":936895,"d":"Comité Arquitectura Condominio","c":"20 uf + boleta","p":"Permisos y derechos","v":"Claudio Blanco","t":"transferencia"},{"r":39,"f":"2026-02-13","m":413600,"d":"conservador bienes raices Quintero","c":"","p":"Legales y notaría","v":"CBR Quintero","t":"transferencia"},{"r":40,"f":"2026-02-16","m":462669,"d":"empalme electricidad","c":"682.915 + iva el emplame + t1 + aumento de potencia a 40 amp","p":"Empalme eléctrico","v":"Gallardo","t":"transferencia"},{"r":41,"f":"2026-03-04","m":200000,"d":"oficina","c":"marzo","p":"Oficina","v":"","t":"transferencia"},{"r":42,"f":"2026-03-06","m":4000,"d":"conservador bienes raices Quintero","c":"","p":"Legales y notaría","v":"CBR Quintero","t":"transferencia"},{"r":43,"f":"2026-03-28","m":14830,"d":"impresión planos","c":"","p":"Arquitectura","v":"JPGDLH","t":"transferencia"},{"r":44,"f":"2026-03-28","m":40000,"d":"traslado planos","c":"","p":"Arquitectura","v":"JPGDLH","t":"transferencia"},{"r":45,"f":"2026-03-31","m":56300,"d":"arancel seremi","c":"","p":"Proyecto sanitario","v":"seremi","t":"transferencia"},{"r":46,"f":"2026-03-31","m":300000,"d":"calculo","c":"anticipo 300.000","p":"Cálculo estructural","v":"construcciones inteligentes","t":"transferencia"},{"r":47,"f":"2026-04-05","m":200000,"d":"oficina","c":"abril","p":"Oficina","v":"","t":"transferencia"},{"r":48,"f":"2026-04-13","m":80000,"d":"flete materiales","c":"","p":"Fletes","v":"loncho","t":"transferencia"},{"r":50,"f":"2026-04-14","m":19070,"d":"higuerillas","c":"","p":"Materiales de construcción","v":"Ferretería Higuerillas","t":"tarjeta"},{"r":56,"f":"2026-04-16","m":77979,"d":"bencina","c":"","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":57,"f":"2026-04-16","m":3000000,"d":"mano de obra","c":"","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":58,"f":"2026-04-17","m":14290,"d":"libro de obras","c":"","p":"Materiales de construcción","v":"Ferretería Higuerillas","t":"tarjeta"},{"r":59,"f":"2026-04-17","m":3001,"d":"impresión planos","c":"","p":"Arquitectura","v":"Ferretería Higuerillas","t":"tarjeta"},{"r":60,"f":"2026-04-17","m":6001,"d":"copia llaves","c":"","p":"Cálculo estructural","v":"Ferretería Higuerillas","t":"tarjeta"},{"r":68,"f":"2026-04-21","m":354500,"d":"calculo","c":"pago saldo final + iva","p":"Cálculo estructural","v":"construcciones inteligentes","t":"transferencia"},{"r":69,"f":"2026-04-21","m":10480,"d":"Homecenter","c":"arriendo kango","p":"Materiales de construcción","v":"Sodimac","t":"tarjeta"},{"r":70,"f":"2026-04-22","m":350000,"d":"Movimiento de Tierra","c":"anticipo factura 80","p":"Movimiento de tierra","v":"Renagus","t":"transferencia"},{"r":71,"f":"2026-04-22","m":10802,"d":"impresión planos","c":"impresión planos de calculo","p":"Cálculo estructural","v":"Ferretería Higuerillas","t":"tarjeta"},{"r":73,"f":"2026-04-23","m":218820,"d":"Movimiento de Tierra","c":"saldo factura 80","p":"Movimiento de tierra","v":"Renagus","t":"transferencia"},{"r":78,"f":"2026-04-24","m":71400,"d":"Movimiento de Tierra","c":"","p":"Movimiento de tierra","v":"Áridos Vergara","t":"transferencia"},{"r":79,"f":"2026-04-24","m":14820,"d":"Reunion Claudio Blanco","c":"","p":"Arquitectura","v":"Lider","t":"tarjeta"},{"r":81,"f":"2026-04-28","m":68407,"d":"bencina","c":"","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":84,"f":"2026-04-29","m":25000,"d":"Flete Materiales","c":"flete fierro","p":"Fletes","v":"Enrique Villaroel","t":"transferencia"},{"r":85,"f":"2026-04-30","m":2500000,"d":"mano de obra","c":"","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":89,"f":"2026-05-05","m":200000,"d":"oficina","c":"mayo","p":"Oficina","v":"","t":"transferencia"},{"r":90,"f":"2026-05-05","m":78839,"d":"bencina","c":"","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":91,"f":"2026-05-06","m":10000,"d":"propina","c":"","p":"Otros gastos","v":"","t":"transferencia"},{"r":92,"f":"2026-05-07","m":4900,"d":"conservador bienes raices Quintero","c":"vigencia de poder","p":"Legales y notaría","v":"CBRS","t":"transferencia"},{"r":94,"f":"2026-05-07","m":10480,"d":"Homecenter","c":"arriendo kango","p":"Materiales de construcción","v":"Sodimac","t":"tarjeta"},{"r":96,"f":"2026-05-11","m":75352,"d":"bencina","c":"","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":99,"f":"2026-05-13","m":5400,"d":"impresión planos","c":"","p":"Arquitectura","v":"Ferretería Higuerillas","t":"tarjeta"},{"r":100,"f":"2026-05-14","m":8525,"d":"bencina","c":"bencina","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":102,"f":"2026-05-15","m":2500000,"d":"mano de obra","c":"","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":103,"f":"2026-05-15","m":97448,"d":"reembolso materiales JC","c":"","p":"Materiales de construcción","v":"","t":"transferencia"},{"r":106,"f":"2026-05-17","m":74506,"d":"bencina","c":"","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":119,"f":"2026-05-26","m":154700,"d":"baño quimico","c":"baño quimico","p":"Baño químico","v":"Torres","t":"transferencia"},{"r":120,"f":"2026-05-27","m":66610,"d":"bencina","c":"","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":122,"f":"2026-05-28","m":2912,"d":"estacionamiento","c":"compra baños","p":"Otros gastos","v":"","t":"tarjeta"},{"r":123,"f":"2026-05-28","m":400000,"d":"Flete SIP","c":"transporte sip","p":"Paneles SIP","v":"Victor Peña","t":"transferencia"},{"r":129,"f":"2026-05-29","m":2500000,"d":"mano de obra","c":"","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":130,"f":"2026-06-01","m":100000,"d":"Renders","c":"anticipo 50% renders","p":"Marketing y venta","v":"Carla Arambulo","t":"transferencia"},{"r":132,"f":"2026-06-02","m":200000,"d":"oficina","c":"junio","p":"Oficina","v":"","t":"transferencia"},{"r":133,"f":"2026-06-02","m":75814,"d":"bencina","c":"","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":136,"f":"2026-06-03","m":154020,"d":"contribuciones","c":"","p":"Impuestos y contribuciones","v":"sii","t":"tarjeta"},{"r":137,"f":"2026-06-03","m":701238,"d":"arquitectura","c":"pagado 20%","p":"Arquitectura","v":"JPGDLH","t":"transferencia"},{"r":138,"f":"2026-06-03","m":150000,"d":"proyecto sanitario","c":"pagado 20%","p":"Proyecto sanitario","v":"JPGDLH","t":"transferencia"},{"r":141,"f":"2026-06-04","m":200000,"d":"arquitectura","c":"incentivo ingreso DOM","p":"Arquitectura","v":"JPGDLH","t":"transferencia"},{"r":144,"f":"2026-06-05","m":20808,"d":"lider","c":"bebidas y panes llenado muro","p":"Tijerales y beneficios","v":"Lider","t":"tarjeta"},{"r":146,"f":"2026-06-05","m":133581,"d":"reembolso materiales JC","c":"reembolso materiales","p":"Materiales de construcción","v":"JC","t":"transferencia"},{"r":155,"f":"2026-06-10","m":5880,"d":"higuerillas","c":"impresión planos y librería","p":"Arquitectura","v":"Ferretería Higuerillas","t":"tarjeta"},{"r":159,"f":"2026-06-11","m":64013,"d":"bencina","c":"","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":161,"f":"2026-06-11","m":100000,"d":"Renders","c":"saldo 50% renders","p":"Marketing y venta","v":"Carla Arambulo","t":"transferencia"},{"r":163,"f":"2026-06-11","m":2500000,"d":"mano de obra","c":"","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":171,"f":"2026-06-17","m":154700,"d":"baño quimico","c":"baño quimico","p":"Baño químico","v":"Torres","t":"transferencia"},{"r":176,"f":"2026-06-24","m":138341,"d":"Mosaico","c":"flete cosas de baño","p":"Materiales de construcción","v":"Mosaico","t":"transferencia"},{"r":180,"f":"2026-06-26","m":2500000,"d":"mano de obra","c":"","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":188,"f":"2026-07-07","m":200000,"d":"oficina","c":"julio","p":"Oficina","v":"","t":"transferencia"},{"r":190,"f":"2026-07-08","m":154700,"d":"baño quimico","c":"baño quimico","p":"Baño químico","v":"Torres","t":"transferencia"},{"r":193,"f":"2026-07-10","m":2500000,"d":"mano de obra","c":"","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":194,"f":"2026-07-13","m":76840,"d":"gas","c":"gas para membrana","p":"Materiales de construcción","v":"gasco","t":"tarjeta"},{"r":195,"f":"2026-07-13","m":254345,"d":"tijerales","c":"compra carne y bebidas","p":"Tijerales y beneficios","v":"Lider","t":"tarjeta"},{"r":198,"f":"2026-07-14","m":20000,"d":"flete","c":"flete osb","p":"Fletes","v":"","t":"tarjeta"},{"r":201,"f":"2026-07-15","m":154700,"d":"baño quimico","c":"baño quimico","p":"Baño químico","v":"Torres","t":"transferencia"},{"r":203,"f":"2026-07-16","m":35000,"d":"planos electricos","c":"planos electricos","p":"Proyecto eléctrico","v":"Josefa Araya","t":"transferencia"},{"r":204,"f":"2026-07-17","m":47783,"d":"tijerales","c":"compra carne y bebidas","p":"Tijerales y beneficios","v":"Lider","t":"tarjeta"},{"r":205,"f":"2026-07-20","m":5000000,"d":"Cocinas y Closets","c":"Anticipo 50% cocina y closets","p":"Muebles (cocina y clósets)","v":"Silvestre Deco","t":"transferencia"},{"r":206,"f":"2026-07-21","m":1000000,"d":"Cocinas y Closets","c":"Anticipo 10% cocina y closets","p":"Muebles (cocina y clósets)","v":"Silvestre Deco","t":"transferencia"},{"r":207,"f":"2026-07-23","m":91088,"d":"Bencina","c":"","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":208,"f":"2026-07-24","m":2500000,"d":"mano de obra","c":"","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":213,"f":"2026-07-28","m":1000000,"d":"Cocinas y Closets","c":"Anticipo 10% cocina y closets (quedan 3 millones de saldo)","p":"Muebles (cocina y clósets)","v":"Silvestre Deco","t":"transferencia"},{"r":214,"f":"2026-07-29","m":24607,"d":"gasco","c":"gas","p":"Materiales de construcción","v":"gasco","t":"tarjeta"},{"r":215,"f":"2026-07-30","m":85562,"d":"Bencina","c":"","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":223,"f":"2026-08-06","m":2170000,"d":"Aire Acondicionado","c":"aire acondicionado","p":"Clima","v":"Thermo Quality","t":"tarjeta"},{"r":224,"f":"2026-08-06","m":200000,"d":"oficina","c":"agosto","p":"Oficina","v":"","t":"transferencia"},{"r":227,"f":"2026-08-07","m":60000,"d":"Atika","c":"bodegaje porcelanato","p":"Materiales de construcción","v":"Atika","t":"tarjeta"},{"r":228,"f":"2026-08-07","m":5890000,"d":"Vinyl","c":"pago 50% ventanas","p":"Ventanas","v":"Vinyl","t":"tarjeta"},{"r":229,"f":"2026-08-07","m":2500000,"d":"mano de obra","c":"pago mano de obra","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":230,"f":"2026-08-07","m":667000,"d":"Instalacion de gas","c":"anticipo 50%","p":"Gas y agua caliente","v":"Julio Muñoz","t":"transferencia"},{"r":231,"f":"2026-08-07","m":85110,"d":"bencina","c":"bencina","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":236,"f":"2026-08-11","m":20000,"d":"conservador bienes raices Quintero","c":"firma promesa","p":"Legales y notaría","v":"","t":"transferencia"},{"r":237,"f":"2026-08-12","m":612731,"d":"asesoria legal","c":"pago promesa","p":"Legales y notaría","v":"Maca Diez","t":"transferencia"},{"r":238,"f":"2026-08-12","m":100000,"d":"Contador","c":"mes de agosto","p":"Contabilidad","v":"Jaime Gonzalez","t":"transferencia"},{"r":240,"f":"2026-08-13","m":1230000,"d":"Puertas","c":"puertas","p":"Puertas","v":"Solar","t":"transferencia"},{"r":242,"f":"2026-08-18","m":26990,"d":"gas","c":"gas membrana","p":"Materiales de construcción","v":"gasco","t":"transferencia"},{"r":243,"f":"2026-08-18","m":83251,"d":"higuerillas","c":"","p":"Materiales de construcción","v":"Ferretería Higuerillas","t":"tarjeta"},{"r":248,"f":"2026-08-20","m":1500,"d":"estacionamiento","c":"","p":"Otros gastos","v":"","t":"tarjeta"},{"r":249,"f":"2026-08-21","m":15200,"d":"Zamora","c":"compra materiales","p":"Materiales de construcción","v":"Zamora","t":"tarjeta"},{"r":250,"f":"2026-08-21","m":2500000,"d":"mano de obra","c":"pago mano de obra","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":259,"f":"2026-08-25","m":154700,"d":"baño quimico","c":"baño quimico","p":"Baño químico","v":"Torres","t":"transferencia"},{"r":264,"f":"2026-08-27","m":999000,"d":"Hojalateria","c":"hojalateria","p":"Hojalatería","v":"todo techo","t":"transferencia"},{"r":265,"f":"2026-08-27","m":93198,"d":"Bencina","c":"","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":271,"f":"2026-09-01","m":26449,"d":"higuerillas","c":"materiales","p":"Materiales de construcción","v":"Ferretería Higuerillas","t":"tarjeta"},{"r":272,"f":"2026-09-04","m":2500000,"d":"mano de obra","c":"pago mano de obra","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":273,"f":"2026-09-04","m":90000,"d":"Bencina","c":"","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":275,"f":"2026-09-04","m":68100,"d":"reembolso materiales JC","c":"materiales","p":"Materiales de construcción","v":"","t":"transferencia"},{"r":280,"f":"2026-09-07","m":200000,"d":"oficina","c":"septiembre","p":"Oficina","v":"","t":"transferencia"},{"r":281,"f":"2026-09-07","m":410550,"d":"Retiro escombros","c":"180 camion + 165 de maquina","p":"Retiro de escombros","v":"Renagus","t":"transferencia"},{"r":285,"f":"2026-09-09","m":552000,"d":"Maderas Puchuncavi","c":"maderas cerco","p":"Materiales de construcción","v":"","t":"tarjeta"},{"r":287,"f":"2026-09-09","m":30000,"d":"flete madera","c":"erick","p":"Fletes","v":"","t":"transferencia"},{"r":290,"f":"2026-09-11","m":93982,"d":"bencina","c":"copec","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":293,"f":"2026-09-11","m":412315,"d":"asado 18 septiembre","c":"carne, trago y regalos","p":"Tijerales y beneficios","v":"Lider","t":"tarjeta"},{"r":296,"f":"2026-09-15","m":3000000,"d":"mano de obra","c":"pago mano de obra","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":297,"f":"2026-09-15","m":240000,"d":"aguinaldos","c":"","p":"Tijerales y beneficios","v":"","t":"tarjeta"},{"r":298,"f":"2026-09-15","m":85000,"d":"concurso higuerillas","c":"","p":"Tijerales y beneficios","v":"","t":"tarjeta"},{"r":299,"f":"2026-09-15","m":114433,"d":"asado 18 septiembre","c":"carne, trago y regalos","p":"Tijerales y beneficios","v":"Lider","t":"tarjeta"},{"r":303,"f":"2026-09-21","m":250000,"d":"aguinaldos","c":"","p":"Tijerales y beneficios","v":"Juan Carlos","t":"transferencia"},{"r":304,"f":"2026-09-22","m":35700,"d":"arena 1m3","c":"","p":"Áridos","v":"Áridos Vergara","t":"transferencia"},{"r":305,"f":"2026-09-22","m":107100,"d":"gravilla 3m3","c":"","p":"Áridos","v":"Áridos Vergara","t":"transferencia"},{"r":315,"f":"2026-09-24","m":86234,"d":"bencina","c":"copec","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":317,"f":"2026-09-24","m":6137335,"d":"Vinyl","c":"pago saldo ventanas","p":"Ventanas","v":"Vinyl","t":"tarjeta"},{"r":323,"f":"2026-09-25","m":1000000,"d":"mano de obra","c":"pago mano de obra","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":325,"f":"2026-09-28","m":75400,"d":"focos exteriores","c":"focos exteriores","p":"Materiales de construcción","v":"casa de la ampolleta","t":"tarjeta"},{"r":326,"f":"2026-09-28","m":535980,"d":"Calefont","c":"copra calefont y ductos Rheem","p":"Gas y agua caliente","v":"Rhhem","t":"tarjeta"},{"r":333,"f":"2026-09-30","m":5350,"d":"peaje","c":"peaje","p":"Otros gastos","v":"","t":"tarjeta"},{"r":334,"f":"2026-09-30","m":5350,"d":"peaje","c":"peaje","p":"Otros gastos","v":"","t":"tarjeta"},{"r":335,"f":"2026-09-30","m":7810,"d":"starken","c":"despacho focos","p":"Fletes","v":"","t":"transferencia"},{"r":341,"f":"2026-10-02","m":2500000,"d":"mano de obra","c":"pago mano de obra","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":342,"f":"2026-10-02","m":500000,"d":"mano de obra","c":"pago mano de obra","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":343,"f":"2026-10-03","m":500000,"d":"mano de obra","c":"pago mano de obra","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":347,"f":"2026-10-06","m":200000,"d":"oficina","c":"octubre","p":"Oficina","v":"","t":"transferencia"},{"r":349,"f":"2026-10-07","m":620000,"d":"Puertas","c":"saldo final","p":"Puertas","v":"Solar","t":"transferencia"},{"r":350,"f":"2026-10-07","m":154700,"d":"baño quimico","c":"baño quimico","p":"Baño químico","v":"Torres","t":"transferencia"},{"r":352,"f":"2026-10-08","m":184450,"d":"flete puertas","c":"Ola","p":"Puertas","v":"Ola","t":"transferencia"},{"r":353,"f":"2026-10-08","m":90000,"d":"bencina","c":"copec","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":354,"f":"2026-10-08","m":22424,"d":"REY","c":"cambio quicio y tres bisagras","p":"Materiales de construcción","v":"rey","t":"tarjeta"},{"r":358,"f":"2026-10-09","m":100000,"d":"Contador","c":"mes de septiembre","p":"Contabilidad","v":"Jaime Gonzalez","t":"transferencia"},{"r":362,"f":"2026-10-10","m":115511,"d":"bencina","c":"copec","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":363,"f":"2026-10-13","m":95200,"d":"cge","c":"pago cuenta luz","p":"Cuentas de luz y agua","v":"Sodimac","t":"transferencia"},{"r":367,"f":"2026-10-14","m":362137,"d":"arquitectura","c":"pagado 10% uf 13-10-26 41.152","p":"Arquitectura","v":"JPGDLH","t":"transferencia"},{"r":368,"f":"2026-10-14","m":540145,"d":"DOM","c":"permiso pagado a la DOM","p":"Permisos y derechos","v":"DOM","t":"tarjeta"},{"r":369,"f":"2026-10-14","m":35000,"d":"arreglo placa","c":"arreglo placa compactadora de Juan carlos","p":"Otros gastos","v":"Villaroel","t":"transferencia"},{"r":374,"f":"2026-10-16","m":2500000,"d":"mano de obra","c":"pago mano de obra","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":375,"f":"2026-10-19","m":154700,"d":"baño quimico","c":"baño quimico","p":"Baño químico","v":"Torres","t":"transferencia"},{"r":380,"f":"2026-10-21","m":113546,"d":"bencina","c":"copec","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":381,"f":"2026-10-22","m":315000,"d":"Hojalateria","c":"trabajos hojalateria","p":"Hojalatería","v":"Los Herrera","t":"transferencia"},{"r":385,"f":"2026-10-26","m":315000,"d":"Hojalateria","c":"trabajos hojalateria","p":"Hojalatería","v":"Los Herrera","t":"transferencia"},{"r":394,"f":"2026-10-29","m":142800,"d":"arena 3m3","c":"materiales","p":"Áridos","v":"Áridos Vergara","t":"transferencia"},{"r":395,"f":"2026-10-29","m":71400,"d":"gravilla 2m3","c":"materiales","p":"Áridos","v":"Áridos Vergara","t":"transferencia"},{"r":396,"f":"2026-10-29","m":142800,"d":"arena 4m3","c":"materiales","p":"Áridos","v":"Áridos Vergara","t":"transferencia"},{"r":397,"f":"2026-10-29","m":142800,"d":"gravilla 4m3","c":"materiales","p":"Áridos","v":"Áridos Vergara","t":"transferencia"},{"r":398,"f":"2026-10-30","m":2500000,"d":"mano de obra","c":"pago mano de obra","p":"Mano de obra","v":"Juan Carlos","t":"transferencia"},{"r":400,"f":"2026-11-02","m":114885,"d":"bencina","c":"copec","p":"Bencina","v":"Copec","t":"tarjeta"},{"r":402,"f":"2026-11-03","m":200000,"d":"oficina","c":"noviembre","p":"Oficina","v":"","t":"transferencia"},{"r":403,"f":"2026-11-03","m":319960,"d":"Anwo","c":"estufas","p":"Clima","v":"Anwo","t":"tarjeta"},{"r":408,"f":"2026-11-09","m":82117,"d":"CHC","c":"estanque roto","p":"Materiales de construcción","v":"CHC","t":"tarjeta"},{"r":409,"f":"2026-11-09","m":100000,"d":"Contador","c":"mes de octubre","p":"Contabilidad","v":"Jaime Gonzalez","t":"transferencia"},{"r":411,"f":"2026-11-10","m":28474,"d":"reembolso materiales JC","c":"materiales","p":"Materiales de construcción","v":"Sodimac","t":"transferencia"},{"r":412,"f":"2026-11-11","m":100000,"d":"Retiro escombros","c":"retiro escombros","p":"Retiro de escombros","v":"Joel Plaza","t":"transferencia"}]};
+const P23=V23.partidas.map(a=>({n:a[0],g:a[1],b:a[2],par:a[3],ref:a[4]}));
+const GRUPOS23=['Terreno','Terreno y legales','Proyecto y permisos','Urbanización','Obra','Gastos de obra','Gastos generales','Venta'];
+const MEDIOS23=['transferencia','tarjeta','efectivo','vale vista','cheque','otro'];
+const PART_MAT='Materiales de construcción';
+function cl(n){return '$'+Math.round(+n||0).toLocaleString('es-CL');}
+function numIn(v){return parseInt(String(v==null?'':v).replace(/\D/g,''),10)||0;}
+
+// ── Proveedores: MK y los perfiles de Revistiendo ──────────────────────────
+function unifyProvP(name,prod){
+  const pv=unifyProv(name);
+  return (pv==='CNP'&&/PERFIL (INICIO|ESQ|J\b)/.test(normKey(prod||'')))?'Revistiendo':pv;
+}
+
+// ── Partidas ───────────────────────────────────────────────────────────────
+function getPartidas(){
+  const ex=_objGet('mat_partidas',{}),out=P23.map(p=>Object.assign({},p));
+  Object.keys(ex).forEach(n=>{if(!out.some(p=>p.n===n))out.push({n,g:ex[n]||'Otros',b:null,par:null,ref:0,custom:true});});
+  return out;
+}
+function partidaOfPurchase(p){
+  if(unifyProvP(p.proveedor,p.producto)==='Revistiendo')return 'Revestimiento exterior';
+  if(classify(p.producto).fam==='Hormigón')return 'Hormigón';
+  const c=CAT_MERGE[p.cat]||p.cat;
+  return {'SIP':'Paneles SIP','ÁRIDOS':'Áridos','ESCOMBROS':'Retiro de escombros','FLETES Y SERVICIOS':'Fletes','PUERTAS':'Puertas'}[c]||PART_MAT;
+}
+function guessPartida(txt,prov){
+  const t=normKey((txt||'')+' '+(prov||'')).toLowerCase();
+  const R=[[/mano de obra|jornal|maestro|trato/,'Mano de obra'],[/bencina|copec|combustible|peaje|petroleo/,'Bencina'],[/oficina/,'Oficina'],
+    [/arquitect|planos|plotter/,'Arquitectura'],[/calculo|ingenier/,'Cálculo estructural'],[/notar|conservador|abogad|legal|poder/,'Legales y notaría'],
+    [/empalme.*(luz|electr)|medidor|enel/,'Empalme eléctrico'],[/empalme.*agua|aguas|sanitaria/,'Empalme de agua'],[/proyecto sanitario|seremi/,'Proyecto sanitario'],
+    [/movimiento de tierra|retroexc|excav|bulldozer|cargador/,'Movimiento de tierra'],[/arena|gravilla|ripio|bolon|estabilizado|arido/,'Áridos'],
+    [/escombro/,'Retiro de escombros'],[/flete|despacho/,'Fletes'],[/contab/,'Contabilidad'],[/permiso|recepcion|\bdom\b|municipal/,'Permisos y derechos'],
+    [/topograf/,'Topografía'],[/ventana|vinyl/,'Ventanas'],[/mueble|cocina|closet/,'Muebles (cocina y clósets)'],[/estufa|aire acond|clima/,'Clima'],
+    [/gas|calefont/,'Gas y agua caliente'],[/\bsip\b|panel/,'Paneles SIP'],[/hormig/,'Hormigón'],[/bano quimico/,'Baño químico'],[/terreno|escritura|vale vista/,'Terreno'],
+    [/contribucion|impuesto/,'Impuestos y contribuciones'],[/puerta/,'Puertas'],[/hojalater|canaleta|bajada/,'Hojalatería'],[/cerco|paisaj|vivero|pasto/,'Paisajismo y cerco vivo'],
+    [/luz|agua potable|gasto comun/,'Cuentas de luz y agua'],[/marketing|render|aviso|publicidad/,'Marketing y venta']];
+  for(const [rx,to] of R)if(rx.test(t))return to;
+  return '';
+}
+
+// ── Gastos: lista propia, con proyecto, que se sincroniza por id ───────────
+function gAllRaw(){try{return JSON.parse(localStorage.getItem('mat_gastos')||'[]')||[];}catch(e){return [];}}
+function gSaveAll(arr){
+  arr.sort((a,b)=>(a.fecha||'').localeCompare(b.fecha||'')||a.id-b.id);
+  const v=JSON.stringify(arr);
+  window._cloudSave?window._cloudSave('mat_gastos',v):localStorage.setItem('mat_gastos',v);
+}
+function getGastos(){return gAllRaw().filter(g=>!g.del&&(g.proy||DEF_PROY)===currentProject);}
+function gUpsert(rec){
+  const all=gAllRaw();rec.u=Date.now();
+  const i=all.findIndex(x=>x.id===rec.id);
+  if(i>=0)all[i]=rec;else all.push(rec);
+  gSaveAll(all);
+}
+function gNewId(){const all=new Set(gAllRaw().map(g=>g.id));let id=Date.now();while(all.has(id))id++;return id;}
+function getPresupAll(){return _objGet('mat_presup',{});}
+function getPresup(){return getPresupAll()[currentProject]||{};}
+
+// ── Cálculo por partida ────────────────────────────────────────────────────
+let _gcKey='',_gc=null;
+function gCompute(){
+  const key=currentProject+'|'+(localStorage.getItem('mat_purchases')||'')+'|'+(localStorage.getItem('mat_gastos')||'')+'|'+(localStorage.getItem('mat_presup')||'')+'|'+(localStorage.getItem('mat_partidas')||'');
+  if(key===_gcKey&&_gc)return _gc;
+  const parts=getPartidas(),pres=getPresup(),map=new Map();
+  parts.forEach(p=>map.set(p.n,Object.assign(p,{b:pres[p.n]||0,app:0,napp:0,pag:0,npag:0})));
+  const ent=n=>{if(!map.has(n))map.set(n,{n,g:'Otros',b:0,par:null,ref:0,app:0,napp:0,pag:0,npag:0});return map.get(n);};
+  getPurchases().forEach(p=>{const e=ent(partidaOfPurchase(p));e.app+=p.total||0;e.napp++;});
+  getGastos().forEach(g=>{const e=ent(g.partida||'Otros gastos');e.pag+=g.monto||0;e.npag++;});
+  map.forEach(p=>{p.own=p.app+p.pag;p.tot=p.own;p.bt=p.b;p.rt=p.ref;p.kids=[];});
+  map.forEach(p=>{if(p.par&&map.has(p.par)){const m=map.get(p.par);m.kids.push(p);m.tot+=p.own;m.bt+=p.b;m.rt+=p.ref;}});
+  const gnames=GRUPOS23.concat([...new Set([...map.values()].map(p=>p.g).filter(g=>!GRUPOS23.includes(g)))]);
+  const groups=gnames.map(g=>{
+    const rows=[...map.values()].filter(p=>p.g===g&&!(p.par&&map.has(p.par)));
+    return {g,rows,b:rows.reduce((t,p)=>t+p.bt,0),tot:rows.reduce((t,p)=>t+p.tot,0),ref:rows.reduce((t,p)=>t+p.rt,0)};
+  }).filter(x=>x.rows.length);
+  const all=[...map.values()],app=all.reduce((t,p)=>t+p.app,0),pag=all.reduce((t,p)=>t+p.pag,0);
+  _gcKey=key;_gc={groups,map,app,pag,tot:app+pag,b:groups.reduce((t,x)=>t+x.b,0),ref:groups.reduce((t,x)=>t+x.ref,0)};
+  return _gc;
+}
+
+// ── Pantalla ───────────────────────────────────────────────────────────────
+let _gOpen=null,_gEdit=null,_gLimit=100;
+function gBar(tot,b){
+  if(!b)return '<span class="dc-sub">sin presupuesto</span>';
+  const pc=Math.round(tot/b*100),col=pc>100?'#ef4444':pc>=80?'#f59e0b':'#22c55e';
+  return `<div class="gp-bar"><div style="width:${Math.min(100,pc)}%;background:${col}"></div></div><div class="dc-sub">${pc}%</div>`;
+}
+function gMeta(p){
+  const a=[];
+  if(p.napp)a.push(p.napp+' compra'+(p.napp>1?'s':'')+' en la app');
+  if(p.npag)a.push(p.npag+' pago'+(p.npag>1?'s':''));
+  return a.join(' · ');
+}
+function gRow(p,sub,showRef,D){
+  const over=p.bt>0&&p.tot>p.bt;
+  let h=`<tr class="gp-row${sub?' gp-sub':''}${_gOpen===p.n?' open':''}" data-p="${esc(p.n)}">
+    <td class="c-prod" data-l="Partida"><div class="dc-name gp-name" onclick="gToggle(this.closest('tr').dataset.p)">${sub?'↳ ':''}${esc(p.n)}${p.kids&&p.kids.length?`<span class="dc-sub"> · incluye ${p.kids.map(k=>esc(k.n.toLowerCase())).join(', ')}</span>`:''}</div><div class="dc-sub">${gMeta(p)}</div></td>
+    <td data-l="Presupuesto">${sub?'<span class="dc-sub">incluido arriba</span>':`<input class="gp-in" data-k="pr:${esc(p.n)}" inputmode="numeric" value="${p.b?p.b.toLocaleString('es-CL'):''}" placeholder="—" onfocus="this.select()" onchange="gSetPresup(this)">`}</td>
+    <td class="mono" data-l="Gastado">${p.tot?cl(p.tot):'—'}${p.kids&&p.kids.length&&p.own!==p.tot?`<div class="dc-sub">${cl(p.own)} + incluidos</div>`:''}</td>
+    <td class="mono${over?' gp-neg':''}" data-l="Saldo">${p.bt?cl(p.bt-p.tot):'—'}</td>
+    <td data-l="Avance">${sub?'':gBar(p.tot,p.bt)}</td>
+    ${showRef?`<td class="mono" data-l="Casa 146 pagó">${p.rt?cl(p.rt):'—'}</td>`:''}
+  </tr>`;
+  if(_gOpen===p.n){
+    const gs=getGastos().filter(g=>g.partida===p.n).sort((a,b)=>(b.fecha||'').localeCompare(a.fecha||'')).slice(0,60);
+    h+=`<tr class="gp-detail"><td colspan="${showRef?6:5}">${p.napp?`<div class="dc-sub" style="margin-bottom:6px">Compras de materiales en la app: ${cl(p.app)} (${p.napp}) — se ven en Historial.</div>`:''}
+      ${gs.length?`<div class="dc-hist">${gs.map(g=>`<div><span class="mono">${fechaCL(g.fecha)}</span><span>${esc(g.detalle)}</span><span class="mono">${cl(g.monto)}</span><span>${esc(g.prov||'')}</span><span>${esc(g.medio||'')}</span></div>`).join('')}</div>`:'<div class="dc-sub">Sin pagos registrados en esta partida.</div>'}</td></tr>`;
+  }
+  return h;
+}
+function renderGastos(){
+  const pg=document.getElementById('page-gastos');if(!pg||!pg.classList.contains('active'))return;
+  const D=gCompute(),showRef=currentProject!==DEF_PROY;
+  document.getElementById('gProy').textContent=projName(currentProject);
+  const saldo=D.b-D.tot,pc=D.b?Math.round(D.tot/D.b*100):0;
+  document.getElementById('gStats').innerHTML=`
+    <div class="stat"><div class="stat-label">Presupuesto</div><div class="stat-val">${D.b?cl(D.b):'—'}</div><div class="stat-sub">${D.b?'suma de partidas':'sin definir'}</div></div>
+    <div class="stat"><div class="stat-label">Gastado</div><div class="stat-val">${cl(D.tot)}</div><div class="stat-sub">materiales ${cl(D.app)} · otros pagos ${cl(D.pag)}</div></div>
+    <div class="stat"><div class="stat-label">Saldo</div><div class="stat-val" style="${D.b&&saldo<0?'color:#ef4444':''}">${D.b?cl(saldo):'—'}</div><div class="stat-sub">${D.b?pc+'% del presupuesto':''}</div></div>
+    ${showRef?`<div class="stat"><div class="stat-label">Casa 146 pagó</div><div class="stat-val">${cl(D.ref)}</div><div class="stat-sub">según el detalle de inversión</div></div>`:''}`;
+  // Avisos: importar los pagos de la Casa 146 / cargar el presupuesto estimado
+  let ban='';
+  const hasImp=gAllRaw().some(g=>String(g.ref||'').startsWith('d146:'));
+  if(currentProject===DEF_PROY&&!hasImp&&V23.imp.length){
+    const tot=V23.imp.reduce((t,x)=>t+x.m,0);
+    ban=`<div class="card gp-banner"><div class="pl-empty"><strong>Faltan los gastos que no son materiales.</strong> Tu planilla "Detalle de inversión" tiene <strong>${V23.imp.length} pagos por ${cl(tot)}</strong> que no están en las compras de la app (terreno, mano de obra, arquitectura, empalmes, oficina, bencina, legales, ventanas, muebles…). Ya están clasificados por partida.<br><br><button class="btn btn-primary" onclick="gImportar()">Importar los ${V23.imp.length} pagos</button></div></div>`;
+  }else if(currentProject!==DEF_PROY&&!Object.keys(getPresup()).length){
+    ban=`<div class="card gp-banner"><div class="pl-empty"><strong>${esc(projName(currentProject))} aún no tiene presupuesto.</strong> Puedes partir con el estimado de tu hoja 4 ("estimación casa nueva", ${cl(P23.reduce((t,p)=>t+(p.b||0),0))} en total) y ajustar cada partida después.<br><br><button class="btn btn-primary" onclick="gCargarPresup()">Cargar el presupuesto estimado</button></div></div>`;
+  }
+  document.getElementById('gBanner').innerHTML=ban;
+  document.getElementById('gRefTh').style.display=showRef?'':'none';
+  // Tabla por partida (se conserva el cursor si se está escribiendo un presupuesto)
+  const ae=document.activeElement,keep=ae&&ae.dataset&&ae.dataset.k&&ae.dataset.k.startsWith('pr:')?{k:ae.dataset.k,s:ae.selectionStart,e:ae.selectionEnd}:null;
+  let h='';
+  D.groups.forEach(G=>{
+    h+=`<tr class="gp-group"><td data-l="Grupo"><strong>${esc(G.g)}</strong></td><td class="mono" data-l="Presupuesto">${G.b?cl(G.b):'—'}</td><td class="mono" data-l="Gastado">${G.tot?cl(G.tot):'—'}</td><td class="mono" data-l="Saldo">${G.b?cl(G.b-G.tot):'—'}</td><td></td>${showRef?`<td class="mono" data-l="Casa 146 pagó">${G.ref?cl(G.ref):'—'}</td>`:''}</tr>`;
+    G.rows.forEach(p=>{h+=gRow(p,false,showRef,D);p.kids.forEach(k=>{h+=gRow(k,true,showRef,D);});});
+  });
+  document.getElementById('gpBody').innerHTML=h;
+  if(keep){const el=[...document.querySelectorAll('#gpBody .gp-in')].find(x=>x.dataset.k===keep.k);if(el){el.focus();try{el.setSelectionRange(keep.s,keep.e);}catch(e){}}}
+  gFillForm();renderGPagos();
+}
+function gToggle(n){_gOpen=_gOpen===n?null:n;renderGastos();}
+function gSetPresup(inp){
+  const n=inp.dataset.k.slice(3),v=numIn(inp.value),all=getPresupAll(),m=all[currentProject]=all[currentProject]||{};
+  if(v>0)m[n]=v;else delete m[n];
+  _objSave('mat_presup',all);
+  setTimeout(renderGastos,0);   // espera a que el foco pase al siguiente campo
+}
+function gCargarPresup(){
+  const cur=getPresup();
+  if(Object.keys(cur).length&&!confirm('Este proyecto ya tiene presupuesto. ¿Reemplazarlo por el estimado de la hoja 4?'))return;
+  const all=getPresupAll(),m={};P23.forEach(p=>{if(p.b)m[p.n]=p.b;});
+  all[currentProject]=m;_objSave('mat_presup',all);
+  toast('Presupuesto cargado para '+projName(currentProject),'success');renderGastos();
+}
+function gAddPartida(){
+  const n=(prompt('Nombre de la nueva partida (ej: Paisajismo, Piscina, Cierre perimetral):')||'').trim();if(!n)return;
+  if(getPartidas().some(p=>p.n.toLowerCase()===n.toLowerCase())){toast('Esa partida ya existe','error');return;}
+  const gs=GRUPOS23.map((g,i)=>(i+1)+'. '+g).join('\n');
+  const k=parseInt(prompt('¿En qué grupo va? Escribe el número:\n'+gs,'5'),10);
+  const ex=_objGet('mat_partidas',{});ex[n]=GRUPOS23[k-1]||'Obra';_objSave('mat_partidas',ex);
+  toast('Partida agregada','success');renderGastos();
+}
+function gImportar(){
+  const raw=gAllRaw(),have=new Set(raw.map(g=>g.ref).filter(Boolean)),ids=new Set(raw.map(g=>g.id));
+  const nuevos=V23.imp.filter(x=>!have.has('d146:'+x.r)&&!ids.has(x.r));
+  if(!nuevos.length){toast('Ya están importados','success');return;}
+  if(!confirm(`Se agregarán ${nuevos.length} pagos a Casa 146 (${cl(nuevos.reduce((t,x)=>t+x.m,0))}). No se modifica ninguna compra. ¿Continuar?`))return;
+  downloadFullBackup('respaldo_antes_de_importar_gastos');
+  const all=gAllRaw(),now=Date.now();
+  nuevos.forEach(x=>all.push({id:x.r,proy:DEF_PROY,fecha:x.f,monto:x.m,detalle:x.d,partida:x.p,prov:x.v,medio:x.t,com:x.c,ref:'d146:'+x.r,u:now}));
+  gSaveAll(all);
+  toast(`${nuevos.length} pagos importados`,'success');renderGastos();
+}
+
+// ── Formulario y lista de pagos ────────────────────────────────────────────
+function gPartOptions(sel,blank){
+  const parts=getPartidas(),gs=GRUPOS23.concat([...new Set(parts.map(p=>p.g).filter(g=>!GRUPOS23.includes(g)))]);
+  return (blank?`<option value="">${blank}</option>`:'')+gs.map(g=>{
+    const ps=parts.filter(p=>p.g===g);
+    return ps.length?`<optgroup label="${esc(g)}">${ps.map(p=>`<option value="${esc(p.n)}"${p.n===sel?' selected':''}>${esc(p.n)}</option>`).join('')}</optgroup>`:'';
+  }).join('');
+}
+function gFillForm(){
+  const f=document.getElementById('gfPart');
+  if(f&&!f.dataset.filled){f.innerHTML=gPartOptions('', 'Elige la partida…');f.dataset.filled='1';f.dataset.n=getPartidas().length;}
+  else if(f&&+f.dataset.n!==getPartidas().length){const v=f.value;f.innerHTML=gPartOptions(v,'Elige la partida…');f.dataset.n=getPartidas().length;}
+  const d=document.getElementById('gfFecha');if(d&&!d.value)d.value=today();
+  const fp=document.getElementById('gfPartFilter');
+  if(fp&&+fp.dataset.n!==getPartidas().length){const v=fp.value;fp.innerHTML=gPartOptions(v,'Todas las partidas');fp.value=v;fp.dataset.n=getPartidas().length;}
+  const dl=document.getElementById('gProvList');
+  if(dl){const s=new Set(getProvs().concat(gAllRaw().map(g=>g.prov)).filter(Boolean));dl.innerHTML=[...s].sort((a,b)=>a.toLowerCase().localeCompare(b.toLowerCase())).map(x=>`<option value="${esc(x)}">`).join('');}
+}
+function gGuess(){
+  const sel=document.getElementById('gfPart');if(sel.value&&sel.dataset.auto!=='1')return;
+  const g=guessPartida(document.getElementById('gfDet').value,document.getElementById('gfProv').value);
+  if(g){sel.value=g;sel.dataset.auto='1';}
+}
+function gGuardar(){
+  const fecha=document.getElementById('gfFecha').value,monto=numIn(document.getElementById('gfMonto').value),
+    det=document.getElementById('gfDet').value.trim(),part=document.getElementById('gfPart').value,
+    prov=document.getElementById('gfProv').value.trim(),medio=document.getElementById('gfMedio').value,com=document.getElementById('gfCom').value.trim();
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(fecha)){toast('Indica la fecha del pago','error');return;}
+  if(!monto){toast('Indica el monto pagado','error');return;}
+  if(!det){toast('Describe el gasto (ej: anticipo mano de obra)','error');return;}
+  if(!part){toast('Elige la partida','error');return;}
+  if(fechaRara(fecha,600)&&!confirm('La fecha '+fechaCL(fecha)+' es muy antigua o futura. ¿Es correcta?'))return;
+  const dup=getGastos().find(g=>g.fecha===fecha&&g.monto===monto&&(g.prov||'')===prov);
+  if(dup&&!confirm('Ya hay un pago igual ese día ('+dup.detalle+', '+cl(monto)+'). ¿Guardarlo de nuevo?'))return;
+  gUpsert({id:gNewId(),proy:currentProject,fecha,monto,detalle:det,partida:part,prov:unifyProv(prov),medio,com});
+  ['gfMonto','gfDet','gfProv','gfCom'].forEach(i=>{document.getElementById(i).value='';});
+  const sp=document.getElementById('gfPart');sp.value='';sp.dataset.auto='';
+  toast('Gasto guardado en '+projName(currentProject),'success');
+  renderGastos();
+}
+function gPagosFiltrados(){
+  const q=normKey((document.getElementById('gfSearch')||{}).value||''),fp=(document.getElementById('gfPartFilter')||{}).value||'';
+  return getGastos().filter(g=>(!fp||g.partida===fp)&&(!q||normKey([g.detalle,g.prov,g.com,g.partida,g.medio].join(' ')).includes(q)))
+    .sort((a,b)=>(b.fecha||'').localeCompare(a.fecha||'')||b.id-a.id);
+}
+function renderGPagos(){
+  const el=document.getElementById('gpgBody');if(!el)return;
+  const arr=gPagosFiltrados(),tot=arr.reduce((t,g)=>t+g.monto,0),vis=arr.slice(0,_gLimit);
+  el.innerHTML=vis.map(g=>g.id===_gEdit?`<tr class="pg-row edit" data-id="${g.id}">
+      <td data-l="Fecha"><input type="date" id="ge_f" value="${esc(g.fecha)}"></td>
+      <td class="c-prod" data-l="Detalle"><input type="text" id="ge_d" value="${esc(g.detalle)}"><input type="text" id="ge_c" value="${esc(g.com||'')}" placeholder="comentario"></td>
+      <td data-l="Partida"><select id="ge_p">${gPartOptions(g.partida)}</select></td>
+      <td data-l="Proveedor"><input type="text" id="ge_v" list="gProvList" value="${esc(g.prov||'')}"></td>
+      <td data-l="Medio"><select id="ge_t">${MEDIOS23.map(m=>`<option${m===g.medio?' selected':''}>${m}</option>`).join('')}</select></td>
+      <td data-l="Monto"><input type="text" inputmode="numeric" id="ge_m" value="${g.monto.toLocaleString('es-CL')}"></td>
+      <td class="c-act"><button class="pl-btn on" title="Guardar" onclick="gEditOk(${g.id})">✓</button><button class="pl-btn" title="Cancelar" onclick="gEditDo(null)">✕</button></td></tr>`
+    :`<tr class="pg-row" data-id="${g.id}">
+      <td class="mono" data-l="Fecha">${fechaCL(g.fecha)}</td>
+      <td class="c-prod" data-l="Detalle"><div class="dc-name">${esc(g.detalle)}</div>${g.com?`<div class="dc-sub">${esc(g.com)}</div>`:''}</td>
+      <td data-l="Partida">${esc(g.partida)}</td>
+      <td data-l="Proveedor">${esc(g.prov||'—')}</td>
+      <td data-l="Medio">${esc(g.medio||'')}</td>
+      <td class="mono" data-l="Monto"><strong>${cl(g.monto)}</strong></td>
+      <td class="c-act"><button class="pl-btn" title="Editar" onclick="gEditDo(${g.id})">✎</button><button class="pl-btn" title="Eliminar" onclick="gDel(${g.id})">🗑</button></td></tr>`).join('')
+    ||`<tr><td colspan="7"><div class="empty" style="padding:1rem">Sin pagos registrados${getGastos().length?' con ese filtro':' en este proyecto'}.</div></td></tr>`;
+  document.getElementById('gpgFoot').innerHTML=`<span>${arr.length} pago${arr.length===1?'':'s'} · <strong>${cl(tot)}</strong></span>`+(arr.length>vis.length?` <button class="btn btn-sm" onclick="_gLimit=1e9;renderGPagos()">Ver los ${arr.length}</button>`:'');
+}
+function gFiltroSoon(){clearTimeout(gFiltroSoon.t);gFiltroSoon.t=setTimeout(()=>{_gLimit=100;renderGPagos();},200);}
+function gEditDo(id){_gEdit=id;renderGPagos();}
+function gEditOk(id){
+  const g=gAllRaw().find(x=>x.id===id);if(!g)return;
+  const r=Object.assign({},g,{fecha:document.getElementById('ge_f').value,detalle:document.getElementById('ge_d').value.trim(),com:document.getElementById('ge_c').value.trim(),
+    partida:document.getElementById('ge_p').value,prov:unifyProv(document.getElementById('ge_v').value.trim()),medio:document.getElementById('ge_t').value,monto:numIn(document.getElementById('ge_m').value)});
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(r.fecha)||!r.monto||!r.detalle){toast('Revisa fecha, monto y detalle','error');return;}
+  gUpsert(r);_gEdit=null;renderGastos();toast('Gasto actualizado','success');
+}
+function gDel(id){
+  const g=gAllRaw().find(x=>x.id===id);if(!g)return;
+  if(!confirm('¿Eliminar este pago?\n'+g.detalle+' — '+cl(g.monto)))return;
+  gUpsert({id,proy:g.proy,del:true,ref:g.ref});
+  renderGastos();toast('Pago eliminado');
+}
+function gExport(){
+  if(typeof XLSX==='undefined'){toast('No se pudo cargar el generador de Excel (¿sin conexión?)','error');return;}
+  const D=gCompute(),showRef=currentProject!==DEF_PROY;
+  const a=[['Partida','Grupo','Presupuesto','Gastado','Saldo'].concat(showRef?['Casa 146 pagó']:[])];
+  D.groups.forEach(G=>G.rows.forEach(p=>{a.push([p.n,G.g,p.bt||'',p.tot,p.bt?p.bt-p.tot:''].concat(showRef?[p.rt||'']:[]));p.kids.forEach(k=>a.push(['   '+k.n,G.g,'',k.own,''].concat(showRef?[k.ref||'']:[])));}));
+  const b=[['Fecha','Detalle','Comentario','Partida','Proveedor','Medio de pago','Monto']].concat(getGastos().sort((x,y)=>(x.fecha||'').localeCompare(y.fecha||'')).map(g=>[g.fecha,g.detalle,g.com||'',g.partida,g.prov||'',g.medio||'',g.monto]));
+  const wb=XLSX.utils.book_new();
+  const w1=XLSX.utils.aoa_to_sheet(a);w1['!cols']=[{wch:32},{wch:20},{wch:15},{wch:15},{wch:15},{wch:15}];
+  const w2=XLSX.utils.aoa_to_sheet(b);w2['!cols']=[{wch:11},{wch:34},{wch:28},{wch:28},{wch:22},{wch:14},{wch:13}];
+  XLSX.utils.book_append_sheet(wb,w1,'Presupuesto');XLSX.utils.book_append_sheet(wb,w2,'Pagos');
+  XLSX.writeFile(wb,'Gastos_'+projName(currentProject).replace(/\s+/g,'_')+'_'+today()+'.xlsx');
+}
+
+// ═══ v2.4 — Consolidado de compras por producto (Excel) ═══════════════════════
+// Agrupa las compras de un proyecto por producto y por "etapa" (frente de compra) y exporta una planilla
+// con lo que se pidió de una vez y lo que se repuso después, para pedir de una vez en el proyecto siguiente.
+const CONS_GAP=3;   // semanas sin comprar un producto = otra etapa
+// Compras sin pago en el detalle de inversión (posibles duplicados): se dejan fuera del cálculo
+const CONS_EXCL=['2026-06-15|CAJA 100UND TORNILLO AUTOPERFORANTE C ALAS|1|3353','2026-06-15|CAJA 50UND PERNO ANCLAJE C TUERCA Y GOLILLA|4|3353'];
+const CONS_CONT=new Set(['m²','m','kg','m³','l','lt','lts','gal']);
+function consSig(p){return [p.fecha||'',normKey(p.producto),+p.cant||0,+p.pu||0].join('|');}
+function consNoCons(cat,c){return cat==='FLETES Y SERVICIOS'||cat==='ESCOMBROS'||c.fam==='Servicios'||/^(Hormigón premezclado|Servicio bomba de hormigón)$/.test(c.canon);}
+function consYmd(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function consolidadoData(proj){
+  const all=getAllPurchases().filter(p=>proyOf(p)===proj);
+  const okf=f=>/^\d{4}-\d{2}-\d{2}$/.test(f||'')&&f>'2015';
+  let ini=getPlan()[proj+'|__inicio']||'';
+  if(!okf(ini))ini=all.filter(p=>okf(p.fecha)&&/FAENA|CIMIENTO/.test(normKey(p.cat))).map(p=>p.fecha).sort()[0]||all.filter(p=>okf(p.fecha)).map(p=>p.fecha).sort()[0]||'';
+  let s1='';
+  if(ini){const d=new Date(ini+'T00:00:00');d.setDate(d.getDate()-((d.getDay()+6)%7));s1=consYmd(d);}   // semana 1 = lunes de la semana de inicio
+  const week=f=>!s1||f<s1?0:Math.floor(dayDiff(s1,f)/7)+1;
+  const excl=new Set(CONS_EXCL),items=new Map();let nExcl=0,nSinFecha=0,nBase=0,prevF='';
+  all.forEach((p,idx)=>{
+    const cant=+p.cant||0;
+    let f=p.fecha;
+    if(!okf(f)){f=prevF;if(cant>0)nSinFecha++;}else prevF=f;
+    if(cant<=0)return;
+    if(excl.has(consSig(p))){nExcl++;return;}
+    const c=classify(p.producto),pu=+p.pu||0,neto=cant*pu*(1-(+p.dcto||0)/100),cat=CAT_MERGE[p.cat]||p.cat||'';
+    let it=items.get(c.canon);if(!it){it={c,l:[]};items.set(c.canon,it);}
+    it.l.push({i:idx,w:okf(f)?week(f):0,f:okf(f)?f:'',q:cant*c.factor,u:c.unidad,prov:(typeof unifyProvP==='function'?unifyProvP(p.proveedor,p.producto):unifyProv(p.proveedor))||'(sin proveedor)',cat,neto,total:Number.isFinite(+p.total)&&p.total!==''&&p.total!=null?+p.total:neto*1.19});
+    nBase++;
+  });
+  const ck=c=>{const i=CATS_ORDER.indexOf(c);return i<0?99:i;};
+  const prod=[],stages=[];
+  items.forEach((it,canon)=>{
+    const l=it.l.sort((a,b)=>a.w-b.w||a.i-b.i);
+    const catc={};l.forEach(x=>catc[x.cat]=(catc[x.cat]||0)+1);const cat=_mostCommon(catc);
+    const nocons=consNoCons(cat,it.c),st=[];let cur=[l[0]];
+    for(let k=1;k<l.length;k++){if(l[k].w-cur[cur.length-1].w>CONS_GAP){st.push(cur);cur=[l[k]];}else cur.push(l[k]);}
+    st.push(cur);
+    const last={};l.forEach(x=>{if(x.q>0)last[x.prov]={p:x.neto/x.q,f:x.f};});
+    const best=Object.keys(last).reduce((a,b)=>last[b].p<last[a].p?b:a);
+    const q=l.reduce((t,x)=>t+x.q,0),first=st[0].filter(x=>x.w===st[0][0].w).reduce((t,x)=>t+x.q,0);
+    let evit=0;
+    st.forEach((s,k)=>{
+      const w0=s[0].w,ini1=s.filter(x=>x.w<=w0+1),late=s.filter(x=>x.w>w0+1),q1=ini1.reduce((t,x)=>t+x.q,0),qt=s.reduce((t,x)=>t+x.q,0);
+      if(!nocons)evit+=late.length;
+      stages.push({cat,prod:canon,unit:it.c.unidad,etapa:k+1,de:st.length,w0,w1:s[s.length-1].w,n:s.length,nini:ini1.length,nrep:late.length,q1,rep:qt-q1,qt,prov:best,price:last[best].p,neto:s.reduce((t,x)=>t+x.neto,0),cost_rep:late.reduce((t,x)=>t+x.total,0),nocons});
+    });
+    prod.push({cat,prod:canon,unit:it.c.unidad,n:l.length,nst:st.length,q,first,w0:l[0].w,w1:l[l.length-1].w,provs:[...new Set(l.map(x=>x.prov))].sort(),total:l.reduce((t,x)=>t+x.total,0),best,price:last[best].p,pricef:last[best].f,nocons,evit});
+  });
+  prod.sort((a,b)=>ck(a.cat)-ck(b.cat)||b.total-a.total);
+  stages.sort((a,b)=>a.w0-b.w0||ck(a.cat)-ck(b.cat)||b.neto-a.neto);
+  return {proj,ini,s1,prod,stages,nBase,nExcl,nSinFecha};
+}
+function consProj(){const D=planData();return D.ref||currentProject;}
+function exportConsolidado(){
+  if(typeof XLSX==='undefined'){toast('No se pudo cargar el generador de Excel (¿sin conexión?)','error');return;}
+  const proj=consProj(),D=consolidadoData(proj);
+  if(!D.prod.length){toast('No hay compras para consolidar en '+projName(proj),'error');return;}
+  const factor=+getPlan()[currentProject+'|__factor']||1,pn=projName(proj),hoy=fechaCL(today());
+  const mk=(aoa,cols)=>{const ws=XLSX.utils.aoa_to_sheet(aoa);ws['!cols']=cols.map(w=>({wch:w}));return ws;};
+  const money=(ws,cols,r0,r1)=>{cols.forEach(c=>{for(let r=r0;r<=r1;r++){const a=ws[c+r];if(a&&typeof a.v==='number')a.z='#,##0';}});};
+  const num=(ws,cols,r0,r1)=>{cols.forEach(c=>{for(let r=r0;r<=r1;r++){const a=ws[c+r];if(a&&typeof a.v==='number')a.z='#,##0.##';}});};
+  // 1 · Pedidos por etapa
+  const h1=['Categoría','Producto','Unidad','Etapa','Semana inicio','Semana término','N° compras','Primer pedido','Reposiciones (cant.)','N° reposiciones','Pedido sugerido (total etapa)',currentProject!==proj?'Sugerido '+projName(currentProject):'Sugerido (con factor)','Proveedor sugerido','Precio neto unit. ref.','Gasto neto etapa','Gasto c/IVA en reposiciones','Nota'];
+  const a1=[['Pedidos por etapa — '+pn+' (datos al '+hoy+')'],['Factor de tamaño',factor,'← cambia este valor (1 = igual de grande; 1,1 = 10% más). Recalcula la columna "'+h1[11]+'".'],['Etapa = frente de compra del producto (compras separadas por más de '+CONS_GAP+' semanas son otra etapa). Primer pedido = semana de inicio + la siguiente. Semana 1 = lunes '+fechaCL(D.s1)+'.'],[],h1];
+  D.stages.forEach(s=>a1.push([s.cat,s.prod,s.unit,s.etapa+' de '+s.de,s.w0,s.w1,s.n,s.q1,s.rep,s.nrep,s.qt,'',s.prov,Math.round(s.price),Math.round(s.neto),Math.round(s.cost_rep),s.nocons?'No consolidable: se pide por vaciado / servicio':(s.de>1?'Varias etapas del producto: '+s.de:'')]));
+  const w1=mk(a1,[22,44,8,9,9,9,9,11,12,11,14,14,26,12,13,14,38]);
+  D.stages.forEach((s,k)=>{const r=6+k;w1['L'+r]={t:'n',f:CONS_CONT.has(s.unit)?`ROUND(K${r}*$B$2,1)`:`ROUNDUP(K${r}*$B$2,0)`};});
+  const e1=5+D.stages.length;money(w1,['N','O','P'],6,e1);num(w1,['H','I','K','L'],6,e1);w1['!autofilter']={ref:'A5:Q'+e1};
+  // 2 · Consolidado por producto
+  const h2=['Categoría','Producto','Unidad','N° compras','N° etapas','Cantidad total','Primer pedido','% pedido después del primer pedido','Primera semana','Última semana','Proveedores','Gasto total c/IVA','Mejor proveedor (menor precio último)','Precio neto unit.','Fecha precio','Compras evitables*'];
+  const a2=[['Consolidado por producto — '+pn+' (datos al '+hoy+')'],[],h2];
+  D.prod.forEach(p=>a2.push([p.cat,p.prod,p.unit,p.n,p.nst,p.q,p.first,'',p.w0,p.w1,p.provs.join(', '),Math.round(p.total),p.best,Math.round(p.price),p.pricef,p.nocons?0:p.evit]));
+  const w2=mk(a2,[22,44,8,9,9,12,12,14,9,9,40,14,28,12,12,12]);
+  D.prod.forEach((p,k)=>{const r=4+k;w2['H'+r]={t:'n',f:`IF(F${r}=0,0,(F${r}-G${r})/F${r})`,z:'0%'};});
+  const e2=3+D.prod.length;money(w2,['L','N'],4,e2);num(w2,['F','G'],4,e2);w2['!autofilter']={ref:'A3:P'+e2};
+  w2['A'+(e2+2)]={t:'s',v:'* Compras hechas después del primer pedido de su etapa (semana de inicio + la siguiente), sin contar hormigón, bomba, fletes ni escombros: cuántas idas o pedidos se podrían haber ahorrado pidiendo todo junto.'};
+  w2['!ref']='A1:P'+(e2+2);
+  // 3 · Notas
+  const evit=D.stages.filter(s=>!s.nocons),nev=evit.reduce((t,s)=>t+s.nrep,0),cev=evit.reduce((t,s)=>t+s.cost_rep,0);
+  const a3=[['Resumen y notas'],[],
+    ['Proyecto',pn],['Datos al',hoy],['Compras incluidas',D.nBase],['Productos',D.prod.length],['Etapas de compra',D.stages.length],
+    ['Compras posteriores al primer pedido de su etapa',nev+' por $'+Math.round(cev).toLocaleString('es-CL')+' con IVA (sin hormigón, bomba, fletes ni escombros)'],
+    ['Compras excluidas (sin pago en el detalle, posibles duplicados)',D.nExcl],['Compras sin fecha válida (se usó la fecha de la compra anterior)',D.nSinFecha],[],
+    ['Cómo se calcula',''],
+    ['Etapa','Compras del mismo producto separadas por más de '+CONS_GAP+' semanas se consideran otra etapa de la obra.'],
+    ['Primer pedido','Cantidad comprada la semana de inicio de la etapa y la siguiente.'],
+    ['Reposiciones','Lo comprado después: es lo que se podría haber pedido en el primer pedido.'],
+    ['Mejor proveedor','El que tuvo el menor precio neto unitario en su última compra de ese producto.'],
+    ['Productos unidos','Los nombres distintos de un mismo producto se unen con las reglas de producto de la app (alambre negro en kg, perno de anclaje en unidades, lana poliéster en m², tubos PPR en metros, fragüe en kg, etc.).'],
+    ['Quedan separados (decisión de Felipe)','Pino Con Con, adhesivo cerámica vs porcelanato, OSB de distinto espesor, sellador multiuso vs silicona multipropósito, tornillos 6×1 5/8 (CRS, cabeza trompeta y punta broca), desagües de tina de distinta marca.'],
+    ['Compras excluidas','Dos cajas de tornillo autoperforante con alas y una de perno de anclaje del 15-06-2026, que no tienen pago en el detalle de inversión (posibles duplicados).'],
+    ['Cada vez que registras compras','Vuelve a tocar "Exportar consolidado": la planilla se arma con las compras que hay en la app en ese momento.']];
+  const w3=mk(a3,[52,110]);
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,w1,'Pedidos por etapa');XLSX.utils.book_append_sheet(wb,w2,'Consolidado por producto');XLSX.utils.book_append_sheet(wb,w3,'Resumen y notas');
+  wb.Workbook={CalcPr:{fullCalcOnLoad:true}};
+  XLSX.writeFile(wb,'Consolidado_compras_'+pn.replace(/\s+/g,'_')+'_'+today()+'.xlsx');
+  toast(`Consolidado de ${pn}: ${D.prod.length} productos, ${D.stages.length} etapas`,'success');
+}
+function renderPlanExp(){const e=document.getElementById('plExpProj');if(e)e.textContent=projName(consProj());}
+
+// ── Avisos claros cuando falla la IA (escaneo de boleta y detección de duplicados) ──
+function iaError(e,status){
+  const m=(e&&e.message)||'',t=(e&&e.type)||'';let s;
+  if(status===401||t==='authentication_error')s='La clave de API no es válida o fue revocada. Revisa o cambia la clave en Configuración.';
+  else if(status===403||t==='permission_error')s='La clave de API no tiene permiso para usar este modelo. Revisa tu cuenta en console.anthropic.com.';
+  else if(/credit balance|billing|purchase credits/i.test(m))s='Tu cuenta de la API de Anthropic no tiene saldo. Recarga crédito en console.anthropic.com → Billing (es aparte de la suscripción a Claude).';
+  else if(status===413||/too large|exceeds|request_too_large/i.test(m+t))s='La foto es demasiado pesada o no se pudo procesar. Toma otra con menos resolución o prueba con un PDF.';
+  else if(status===404||t==='not_found_error')s='El modelo de IA que usa la app ya no está disponible. Hay que actualizar la app.';
+  else if(status===429||t==='rate_limit_error')s='Demasiadas solicitudes seguidas a la IA. Espera un minuto y reintenta.';
+  else if(status>=500||/overloaded/i.test(t+m))s='El servicio de IA de Anthropic está saturado o con problemas. Reintenta en unos minutos.';
+  else s='Error IA'+(status?' ('+status+')':'')+': '+m;
+  const err=new Error(s+(m&&s.indexOf(m)<0?' [detalle: '+m+']':''));err.ia=true;return err;
+}
+function iaMsg(err){
+  console.error('IA:',err);
+  if(err&&err.ia)return err.message;
+  const m=String((err&&err.message)||err);
+  if(/failed to fetch|load failed|networkerror|network request failed/i.test(m))return 'No se pudo conectar con el servicio de IA (Anthropic). Revisa tu conexión a internet; si estás en una red con filtro o con un bloqueador de anuncios, prueba con datos móviles.';
+  return 'Error IA: '+m;
+}
+
+// ── Enganches con el resto de la app ───────────────────────────────────────
+const _rap0=refreshActivePage;
+refreshActivePage=function(){_rap0();if(activePageId()==='gastos')renderGastos();};
+const _goPage1=goPage;
+goPage=function(id,btn){
+  _goPage1(id,btn);
+  document.querySelector('.main').classList.toggle('wide',['historial','comprar','plan','gastos'].includes(id));
+  if(id==='gastos')renderGastos();
+};
+const _occ1=window._onCloudChange;
+window._onCloudChange=function(){
+  _occ1();
+  const a=document.activeElement;
+  if(a&&a.closest&&a.closest('#page-gastos'))return;
+  if(activePageId()==='gastos')renderGastos();
 };
 
 </script>
