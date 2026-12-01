@@ -57,12 +57,22 @@
     });
   }
 
-  // Merge purchases sin duplicar por id
+  // Compras borradas: sus ids quedan en 'mat_del' para que otro equipo no las vuelva a subir
+  function delIds(){ try{ return new Set(JSON.parse(localStorage.getItem('mat_del')||'[]')); }catch(e){ return new Set(); } }
+  function mergeDel(cloudVal, localVal){
+    let c=[], l=[];
+    try{ c=JSON.parse(cloudVal||'[]')||[]; }catch(e){}
+    try{ l=JSON.parse(localVal||'[]')||[]; }catch(e){}
+    return JSON.stringify([...new Set([...c,...l])].sort((a,b)=>a-b));
+  }
+  // Merge purchases sin duplicar por id (y sin las compras borradas en cualquier equipo)
   function mergePurchases(cloudVal, localVal){
     const ca = JSON.parse(cloudVal||'[]');
     const la = JSON.parse(localVal||'[]');
-    const merged = [...ca];
-    la.forEach(lp=>{ if(!merged.find(cp=>cp.id===lp.id)) merged.push(lp); });
+    const del = delIds();
+    const merged = ca.filter(cp=>!del.has(cp.id));
+    const seen = new Set(merged.map(cp=>cp.id));
+    la.forEach(lp=>{ if(!seen.has(lp.id) && !del.has(lp.id)){ merged.push(lp); seen.add(lp.id); } });
     merged.sort((a,b)=>a.id-b.id);
     return JSON.stringify(merged);
   }
@@ -104,7 +114,7 @@
       const cloudListsWin = ce > le, localListsWin = le > ce;
       if(cloudListsWin) localStorage.setItem('mat_lists_epoch', String(ce));
       if(localListsWin) await cloudSet('mat_lists_epoch', String(le));
-      const keys = ['mat_purchases','mat_prods','mat_cats','mat_provs','mat_apikey','mat_gastos',...OBJ_KEYS];
+      const keys = ['mat_del','mat_purchases','mat_prods','mat_cats','mat_provs','mat_apikey','mat_gastos',...OBJ_KEYS];
       for(const key of keys){
         const cloudVal = await cloudGet(key);
         const localVal = localStorage.getItem(key);
@@ -118,7 +128,8 @@
             localStorage.setItem(key, cloudVal);
             window._apiKeyMem = cloudVal;
           } else {
-            const merged = key==='mat_purchases'
+            const merged = key==='mat_del' ? mergeDel(cloudVal, localVal)
+              : key==='mat_purchases'
               ? mergePurchases(cloudVal, localVal)
               : key==='mat_gastos' ? mergeGastos(cloudVal, localVal)
               : OBJ_KEYS.includes(key) ? mergeObjs(cloudVal, localVal)
@@ -144,6 +155,16 @@
         setSyncStatus('ok');
         if(merged === local) return;   // es el eco de lo que este equipo acaba de guardar
         localStorage.setItem('mat_purchases', merged);
+        if(window._onCloudChange) window._onCloudChange();
+      });
+      cloudListen('mat_del', val=>{
+        const local = localStorage.getItem('mat_del');
+        const merged = mergeDel(val, local);
+        if(merged === local) return;
+        localStorage.setItem('mat_del', merged);
+        const lp = localStorage.getItem('mat_purchases');
+        const fp = mergePurchases('[]', lp);
+        if(fp !== lp) localStorage.setItem('mat_purchases', fp);
         if(window._onCloudChange) window._onCloudChange();
       });
       cloudListen('mat_gastos', val=>{
@@ -545,6 +566,25 @@ select.need{border-color:#f59e0b !important;color:#fbbf24 !important}
 .cell-edit:focus{background:rgba(59,130,246,.12);border:0.5px solid var(--accent);padding:1px 3px}
 .ai-items-table th{font-size:10px;color:var(--text3);padding:4px 6px;text-align:left;border-bottom:0.5px solid var(--border)}
 .ai-items-table td{padding:5px 6px;border-bottom:0.5px solid var(--border)}
+/* ── v2.5: ventana de posibles duplicados ── */
+.dm-overlay{position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:9999;display:flex;align-items:center;justify-content:center;padding:12px;padding-bottom:max(12px,env(safe-area-inset-bottom))}
+.dm-box{background:#181c27;border:0.5px solid rgba(255,255,255,.14);border-radius:12px;width:100%;max-width:460px;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);display:flex;flex-direction:column;overflow:hidden}
+.dm-head{padding:16px 16px 10px;flex:0 0 auto}
+.dm-title{font-size:15px;font-weight:600;color:#f1f5f9;margin-bottom:4px}
+.dm-sum{font-size:12px;color:#94a3b8;line-height:1.5}
+.dm-sum strong{color:#f1f5f9}
+.dm-list{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 16px;overscroll-behavior:contain}
+.dm-item{padding:9px 10px;background:rgba(255,255,255,.05);border-radius:8px;margin-bottom:6px;font-size:12px;line-height:1.45}
+.dm-new{color:#f1f5f9;font-weight:600}
+.dm-sub{font-weight:400;color:#94a3b8}
+.dm-old{color:#64748b;margin-top:2px}
+.dm-why{color:#fbbf24;margin-top:3px;font-size:11px}
+.dm-why.alta{color:#f87171}
+.dm-foot{flex:0 0 auto;display:flex;flex-direction:column;gap:8px;padding:12px 16px 16px;border-top:0.5px solid rgba(255,255,255,.1)}
+.dm-btn{padding:11px;border-radius:8px;font-size:13px;font-weight:500;cursor:pointer;background:transparent;border:0.5px solid rgba(255,255,255,.18);color:#cbd5e1}
+.dm-ok{background:#16a34a;border-color:#16a34a;color:#fff}
+.dm-warn{color:#fca5a5;border-color:rgba(239,68,68,.45)}
+body.dm-open{overflow:hidden}
 .ai-items-table input,.ai-items-table select{
   background:var(--bg3);border:0.5px solid var(--border);
   border-radius:4px;color:var(--text);padding:3px 6px;width:100%;font-size:12px;
@@ -642,7 +682,7 @@ select.need{border-color:#f59e0b !important;color:#fbbf24 !important}
       <select class="proj-sel" id="projectSel" title="Cambiar de proyecto" onchange="switchProject(this.value)"></select>
     </div>
     <div class="topbar-right">
-      <span class="ver" title="Versión de la app">v2.4</span>
+      <span class="ver" title="Versión de la app">v2.5</span>
       <span class="user-badge" id="userBadge"></span>
       <span id="syncDot" title="Sin conexión" style="width:8px;height:8px;border-radius:50%;background:#6b7280;display:inline-block;margin-right:4px;transition:background .4s"></span>
       <button class="logout-btn" onclick="doLogout()">Salir</button>
@@ -1005,7 +1045,7 @@ const INITIAL_PRODUCTS=_RAW.products;
 const INITIAL_CATS=_RAW.cats;
 const INITIAL_PROVS=_RAW.provs;
 // ── v2.1: utilidades de texto y fechas ──────────────────────────────────
-const APP_VERSION='2.4';
+const APP_VERSION='2.5';
 // Repara texto mal codificado (ELÃ‰CTRICO → ELÉCTRICO). No toca texto que ya está bien.
 function fixEnc(s){
   if(typeof s!=='string'||!/[\u00C2-\u00F4][\u0080-\u00BF]/.test(s)) return s;
@@ -1243,7 +1283,24 @@ function getAllPurchases(){
   saveAllPurchases(INITIAL_RECORDS);
   return INITIAL_RECORDS;
 }
-function saveAllPurchases(arr){window._cloudSave?window._cloudSave('mat_purchases',JSON.stringify(arr)):localStorage.setItem('mat_purchases',JSON.stringify(arr));}
+function saveAllPurchases(arr){
+  // Las compras que desaparecen de la lista se anotan como borradas, para que otro equipo no las reponga al sincronizar
+  try{
+    const now=new Set(arr.map(p=>p.id)),gone=JSON.parse(localStorage.getItem('mat_purchases')||'[]').map(p=>p.id).filter(id=>!now.has(id));
+    if(gone.length){
+      const del=[...new Set(JSON.parse(localStorage.getItem('mat_del')||'[]').concat(gone))].sort((a,b)=>a-b);
+      window._cloudSave?window._cloudSave('mat_del',JSON.stringify(del)):localStorage.setItem('mat_del',JSON.stringify(del));
+    }
+  }catch(e){}
+  window._cloudSave?window._cloudSave('mat_purchases',JSON.stringify(arr)):localStorage.setItem('mat_purchases',JSON.stringify(arr));
+}
+// Al restaurar un respaldo, las compras restauradas dejan de contar como borradas
+function undelete(ids){
+  try{
+    const set=new Set(ids),del=JSON.parse(localStorage.getItem('mat_del')||'[]').filter(id=>!set.has(id));
+    window._cloudSave?window._cloudSave('mat_del',JSON.stringify(del)):localStorage.setItem('mat_del',JSON.stringify(del));
+  }catch(e){}
+}
 
 
 // ── SCAN ──────────────────────────────────────────────────────────────────
@@ -1368,6 +1425,9 @@ function showExtracted(data){
     </tr>`;
   });
   html+=`</tbody></table>`;
+  const rep={};(data.items||[]).forEach(it=>{const k=normProd(it.producto)+'|'+(+it.cantidad||1)+'|'+(+it.precio_unitario||0);(rep[k]=rep[k]||{n:0,p:it.producto}).n++;});
+  const reps=Object.values(rep).filter(x=>x.n>1);
+  if(reps.length) html+=`<div class="ex-warn" style="display:block;margin-top:10px">ℹ️ ${reps.map(x=>`<strong>${esc(x.p)}</strong> aparece ${x.n} veces`).join(' · ')} en esta boleta. Si la boleta trae esas líneas, está bien; si no, deja vacío el nombre de la línea que sobra.</div>`;
   document.getElementById('extractedItems').innerHTML=html;
   document.getElementById('aiResult').style.display='block';
   checkExFecha();updHints();
@@ -1425,15 +1485,15 @@ function showSimilarModal(type, newVal, existingVal, onUseExisting, onAddNew){
     <div style="background:#181c27;border:0.5px solid rgba(255,255,255,.14);border-radius:12px;padding:1.5rem;max-width:420px;width:100%">
       <div style="font-size:13px;font-weight:600;color:#f1f5f9;margin-bottom:12px">¿Es el mismo ${label}?</div>
       <div style="font-size:12px;color:#94a3b8;margin-bottom:16px;line-height:1.6">
-        La boleta dice:<br><strong style="color:#60a5fa">${newVal}</strong><br><br>
-        Ya existe en tu lista:<br><strong style="color:#22c55e">${existingVal}</strong>
+        La boleta dice:<br><strong style="color:#60a5fa">${esc(newVal)}</strong><br><br>
+        Ya existe en tu lista:<br><strong style="color:#22c55e">${esc(existingVal)}</strong>
       </div>
       <div style="display:flex;flex-direction:column;gap:8px">
         <button id="smUseExisting" style="padding:10px;background:#22c55e;border:none;border-radius:8px;color:#fff;font-size:13px;font-weight:500;cursor:pointer">
-          Usar "${existingVal}" (recomendado)
+          Usar "${esc(existingVal)}" (recomendado)
         </button>
         <button id="smAddNew" style="padding:10px;background:transparent;border:0.5px solid rgba(255,255,255,.14);border-radius:8px;color:#94a3b8;font-size:13px;cursor:pointer">
-          Guardar como nuevo: "${newVal}"
+          Guardar como nuevo: "${esc(newVal)}"
         </button>
       </div>
     </div>`;
@@ -1533,12 +1593,14 @@ function confirmItems(){
   // Resolve provider first (one prompt for the whole boleta), then save all items
   autoSaveListsWithCheck('', rawProv, (resolvedProd_, resolvedProv)=>{
     const existing=getPurchases();
-    const newItems=items.map(({prod,cant,pu})=>({fecha,producto:prod,cant,pu}));
+    const newItems=items.map(({prod,cant,pu},k)=>({fecha,producto:prod,cant,pu,idx:k}));
     const dupes=findDuplicates(newItems, existing);
 
-    function doSave(){
+    function doSave(skip){
+      const sel=skip?items.filter((_,k)=>!skip.has(k)):items;
+      if(!sel.length){toast('No había productos nuevos: no se guardó nada','success');resetScan();return;}
       const purchases=getPurchases();
-      items.forEach(({prod,cant,pu,cat,i})=>{
+      sel.forEach(({prod,cant,pu,cat,i})=>{
         const prods=getProds();
         if(!prods.map(p=>p.toLowerCase()).includes(prod.toLowerCase())){
           const sorted=([...prods,prod]).sort((a,b)=>a.toLowerCase().localeCompare(b.toLowerCase()));
@@ -1549,15 +1611,15 @@ function confirmItems(){
       savePurchases(purchases);
       populateSelects();
       // Guardar foto de la boleta para el primer ítem
-      const firstId=purchases[purchases.length-items.length]?.id;
+      const firstId=purchases[purchases.length-sel.length]?.id;
       if(firstId) saveScannedPhoto(firstId);
       resetScan();
-      toast(`${items.length} ítem(s) guardados`,'success');
+      toast(`${sel.length} ítem(s) guardados`+(sel.length<items.length?` · ${items.length-sel.length} repetido(s) no se guardaron`:''),'success');
       goPage('historial',document.querySelectorAll('.nav-btn')[2]);
     }
 
     if(dupes.length){
-      showDuplicateModal(dupes, doSave, ()=>{});
+      showDuplicateModal(dupes, ()=>doSave(), ()=>{}, ()=>doSave(new Set(dupes.map(d=>d.idx))), items.length);
     } else {
       doSave();
     }
@@ -1592,58 +1654,86 @@ function calcTotal(){
   document.getElementById('m_total').textContent='$'+t.toLocaleString('es-CL');
 }
 
-// ── DETECCIÓN DE DUPLICADOS ────────────────────────────────────────────────
+// ── DETECCIÓN DE DUPLICADOS (v2.5) ────────────────────────────────────────
+// Antes bastaba con que coincidieran dos de cuatro datos (producto, cantidad, precio, fecha): una boleta de
+// eléctricos de 1 un. chocaba con cualquier compra de 1 un. del mismo día. Ahora el PRODUCTO tiene que ser el
+// mismo o casi el mismo, y además coincidir la fecha con la cantidad o el precio. Solo se compara con el mismo proyecto.
+function _dupTok(s){return normProd(s).replace(/[^a-z0-9.\/ ]+/g,' ').split(/\s+/).filter(w=>w.length>=2||/\d/.test(w));}
+function dupNameScore(a,b){
+  const na=normProd(a),nb=normProd(b);
+  if(!na||!nb) return 0;
+  if(na===nb) return 1;
+  const ca=classify(a),cb=classify(b);
+  if(ca.matched&&cb.matched&&ca.canon===cb.canon) return 0.95;
+  const ta=new Set(_dupTok(a)),tb=new Set(_dupTok(b));
+  const nums=t=>[...t].filter(w=>/\d/.test(w)).sort().join('|');
+  if(nums(ta)!==nums(tb)) return 0;          // otra medida = otro producto (tubo 110 vs tubo 75)
+  let inter=0;ta.forEach(w=>{if(tb.has(w))inter++;});
+  return inter/((ta.size+tb.size-inter)||1);
+}
 function findDuplicates(newItems, existing){
-  const dupes = [];
-  for(const ni of newItems){
-    const match = existing.find(p => {
-      let score = 0;
-      if(p.producto.toLowerCase() === ni.producto.toLowerCase()) score++;
-      if(p.cant === ni.cant) score++;
-      if(Math.abs(p.pu - ni.pu) < 1) score++;
-      if(p.fecha === ni.fecha) score++;
-      return score >= 2;
-    });
-    if(match) dupes.push({nuevo: ni, existente: match});
-  }
+  const pool=existing.filter(p=>proyOf(p)===currentProject), used=new Set(), dupes=[];
+  newItems.forEach((ni,k)=>{
+    let best=null;
+    for(const p of pool){
+      if(used.has(p.id)) continue;
+      const ns=dupNameScore(ni.producto,p.producto);
+      if(ns<0.7) continue;
+      const fecha=!!ni.fecha&&p.fecha===ni.fecha;
+      const cerca=!!ni.fecha&&/^\d{4}-\d{2}-\d{2}$/.test(p.fecha||'')&&Math.abs(dayDiff(p.fecha,ni.fecha))<=3;
+      const cant=Math.abs((+p.cant||0)-(+ni.cant||0))<1e-9;
+      const pu=+p.pu||0,precio=pu>0&&Math.abs(pu-(+ni.pu||0))<=Math.max(1,pu*0.02);
+      if(!((fecha&&(cant||precio))||(cerca&&cant&&precio))) continue;
+      const score=ns+(fecha?1:0)+(cant?1:0)+(precio?1:0);
+      if(!best||score>best.score){
+        const why=[ns>=0.95?'producto':'producto parecido'];
+        if(fecha)why.push('fecha');else if(cerca)why.push('fecha cercana');
+        if(cant)why.push('cantidad');if(precio)why.push('precio');
+        best={nuevo:ni,existente:p,idx:ni.idx!=null?ni.idx:k,why,alta:ns>=0.95&&fecha&&cant&&precio,score};
+      }
+    }
+    if(best){used.add(best.existente.id);dupes.push(best);}
+  });
   return dupes;
 }
 
-function showDuplicateModal(dupes, onIgnore, onCancel){
-  const old = document.getElementById('dupeModal');
+// Ventana de aviso: en el celular la lista se desplaza por dentro y los botones quedan siempre a la vista
+function showDuplicateModal(dupes, onIgnore, onCancel, onSkip, total){
+  const old=document.getElementById('dupeModal');
   if(old) old.remove();
-  const list = dupes.map(d => {
-    const matches = [];
-    if(d.existente.producto.toLowerCase() === d.nuevo.producto.toLowerCase()) matches.push('Producto');
-    if(d.existente.cant === d.nuevo.cant) matches.push('Cantidad');
-    if(Math.abs(d.existente.pu - d.nuevo.pu) < 1) matches.push('Precio');
-    if(d.existente.fecha === d.nuevo.fecha) matches.push('Fecha');
-    return `<div style="margin-bottom:8px;padding:10px;background:rgba(255,255,255,.05);border-radius:6px;font-size:12px">
-      <div style="color:#fbbf24;font-weight:600;margin-bottom:4px">⚠ ${matches.join(' + ')} coinciden</div>
-      <div style="color:#94a3b8">Nuevo: ${d.nuevo.producto} · ${d.nuevo.cant} un. · $${Math.round(d.nuevo.pu).toLocaleString('es-CL')} · ${d.nuevo.fecha}</div>
-      <div style="color:#64748b;margin-top:2px">Existente: ${d.existente.producto} · ${d.existente.cant} un. · $${Math.round(d.existente.pu).toLocaleString('es-CL')} · ${d.existente.fecha}</div>
-    </div>`;
-  }).join('');
-  const div = document.createElement('div');
-  div.id = 'dupeModal';
-  div.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:9999;display:flex;align-items:center;justify-content:center;padding:1rem';
-  div.innerHTML = `
-    <div style="background:#181c27;border:0.5px solid rgba(255,255,255,.14);border-radius:12px;padding:1.5rem;max-width:440px;width:100%">
-      <div style="font-size:14px;font-weight:600;color:#f1f5f9;margin-bottom:4px">Posible registro duplicado</div>
-      <div style="font-size:12px;color:#94a3b8;margin-bottom:14px">${dupes.length} registro(s) similar(es) encontrado(s):</div>
-      ${list}
-      <div style="display:flex;flex-direction:column;gap:8px;margin-top:16px">
-        <button id="dmIgnore" style="padding:10px;background:#ef4444;border:none;border-radius:8px;color:#fff;font-size:13px;font-weight:500;cursor:pointer">
-          No es duplicado — guardar igual
-        </button>
-        <button id="dmCancel" style="padding:10px;background:transparent;border:0.5px solid rgba(255,255,255,.14);border-radius:8px;color:#94a3b8;font-size:13px;cursor:pointer">
-          Cancelar — revisar antes de guardar
-        </button>
+  total=total||dupes.length;
+  const money=v=>'$'+Math.round(+v||0).toLocaleString('es-CL');
+  const list=dupes.map(d=>`<div class="dm-item">
+      <div class="dm-new">${esc(d.nuevo.producto)} <span class="dm-sub">· ${+d.nuevo.cant||0} un. · ${money(d.nuevo.pu)}</span></div>
+      <div class="dm-old">Ya registrado el ${esc(fechaCL(d.existente.fecha))}: ${esc(d.existente.producto)} · ${+d.existente.cant||0} un. · ${money(d.existente.pu)}</div>
+      <div class="dm-why${d.alta?' alta':''}">${d.alta?'Muy probable · ':''}coincide: ${esc(d.why.join(', '))}</div>
+    </div>`).join('');
+  const nuevos=total-dupes.length, proy=esc(projName(currentProject));
+  const resumen=total>1
+    ?`${dupes.length===total?'Todos los':dupes.length+' de los'} ${total} productos de esta boleta ya parecen registrados en <strong>${proy}</strong>.`
+    :`Esta compra ya parece registrada en <strong>${proy}</strong>.`;
+  const div=document.createElement('div');
+  div.id='dupeModal';
+  div.className='dm-overlay';
+  div.innerHTML=`
+    <div class="dm-box" role="dialog" aria-modal="true" aria-labelledby="dmTitle">
+      <div class="dm-head">
+        <div class="dm-title" id="dmTitle">Posible registro duplicado</div>
+        <div class="dm-sum">${resumen}</div>
+      </div>
+      <div class="dm-list">${list}</div>
+      <div class="dm-foot">
+        ${onSkip&&nuevos>0?`<button id="dmSkip" class="dm-btn dm-ok">Guardar solo ${nuevos===1?'el producto nuevo':'los '+nuevos+' productos nuevos'}</button>`:''}
+        <button id="dmIgnore" class="dm-btn dm-warn">No son duplicados — guardar ${total>1?'todo':''} igual</button>
+        <button id="dmCancel" class="dm-btn">Cancelar — no guardar</button>
       </div>
     </div>`;
   document.body.appendChild(div);
-  document.getElementById('dmIgnore').onclick = () => { div.remove(); onIgnore(); };
-  document.getElementById('dmCancel').onclick = () => { div.remove(); onCancel(); };
+  document.body.classList.add('dm-open');
+  const close=()=>{div.remove();document.body.classList.remove('dm-open');};
+  if(document.getElementById('dmSkip')) document.getElementById('dmSkip').onclick=()=>{close();onSkip();};
+  document.getElementById('dmIgnore').onclick=()=>{close();onIgnore();};
+  document.getElementById('dmCancel').onclick=()=>{close();onCancel();};
 }
 
 function addManual(){
@@ -2642,7 +2732,7 @@ function showListAdmin(type){
   container.innerHTML=`<div style="font-size:12px;color:var(--text2);margin-bottom:8px">${items.length} ${label} en la lista</div>`+
     `<div style="max-height:280px;overflow-y:auto;display:flex;flex-direction:column;gap:4px">` +
     items.map((item,i)=>`<div style="display:flex;align-items:center;gap:8px;padding:5px 8px;background:var(--bg3);border-radius:6px">
-      <span style="flex:1;font-size:12px;color:var(--text)">${item}</span>
+      <span style="flex:1;font-size:12px;color:var(--text)">${esc(item)}</span>
       <button class="btn-icon" onclick="removeListItem(${i})" title="Eliminar">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
@@ -2683,17 +2773,17 @@ function populateSelects(){
   const pSel=document.getElementById('m_prod');
   if(pSel){
     const cur=pSel.value;
-    pSel.innerHTML='<option value="">Seleccionar...</option>'+prods.map(p=>`<option${p===cur?' selected':''}>${p}</option>`).join('');
+    pSel.innerHTML='<option value="">Seleccionar...</option>'+prods.map(p=>`<option${p===cur?' selected':''}>${esc(p)}</option>`).join('');
   }
   const cSel=document.getElementById('m_cat');
   if(cSel){
     const cur=cSel.value;
-    cSel.innerHTML='<option value="">Seleccionar...</option>'+cats.map(c=>`<option${c===cur?' selected':''}>${c}</option>`).join('');
+    cSel.innerHTML='<option value="">Seleccionar...</option>'+cats.map(c=>`<option${c===cur?' selected':''}>${esc(c)}</option>`).join('');
   }
   const prvSel=document.getElementById('m_prov');
   if(prvSel){
     const cur=prvSel.value;
-    prvSel.innerHTML='<option value="">Seleccionar...</option>'+provs.map(p=>`<option${p===cur?' selected':''}>${p}</option>`).join('');
+    prvSel.innerHTML='<option value="">Seleccionar...</option>'+provs.map(p=>`<option${p===cur?' selected':''}>${esc(p)}</option>`).join('');
   }
   // Also update AI extraction dropdowns if visible
   const cats2=document.querySelectorAll('[id^="ei_cat"]');
@@ -2755,13 +2845,13 @@ function showDuplicates(grupos){
   container.innerHTML=`<div style="font-size:12px;color:var(--text2);margin-bottom:10px">${grupos.length} grupo(s) detectado(s). Revisa cada uno y decide si fusionarlos:</div>`+
     grupos.map((g,gi)=>`
     <div style="background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);padding:12px;margin-bottom:8px" id="dup-${gi}">
-      <div style="font-size:12px;font-weight:500;color:var(--text);margin-bottom:4px">Nombre sugerido: <span style="color:var(--accent2)">${g.nombre_sugerido}</span></div>
-      <div style="font-size:11px;color:var(--text2);margin-bottom:8px">${g.razon}</div>
+      <div style="font-size:12px;font-weight:500;color:var(--text);margin-bottom:4px">Nombre sugerido: <span style="color:var(--accent2)">${esc(g.nombre_sugerido)}</span></div>
+      <div style="font-size:11px;color:var(--text2);margin-bottom:8px">${esc(g.razon)}</div>
       <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:10px">
-        ${g.variantes.map(v=>`<span style="background:rgba(59,130,246,.12);color:var(--accent2);padding:2px 8px;border-radius:12px;font-size:11px">${v}</span>`).join('')}
+        ${(g.variantes||[]).map(v=>`<span style="background:rgba(59,130,246,.12);color:var(--accent2);padding:2px 8px;border-radius:12px;font-size:11px">${esc(v)}</span>`).join('')}
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
-        <button class="btn btn-success btn-sm" onclick="mergeDup(${gi},'${g.nombre_sugerido.replace(/'/g,"\'")}',${JSON.stringify(g.variantes).replace(/</g,'\u003c')})">Fusionar con este nombre</button>
+        <button class="btn btn-success btn-sm" onclick="mergeGroup(${gi})">Fusionar con este nombre</button>
         <button class="btn btn-sm" onclick="document.getElementById('dup-${gi}').remove()">Ignorar</button>
       </div>
     </div>`).join('');
@@ -3066,7 +3156,9 @@ function undoDepuracion(){
   let b;try{b=JSON.parse(localStorage.getItem('mat_respaldo_predepuracion')||'null');}catch(e){}
   if(!b||!b.purchases){toast('No hay respaldo de depuración en este equipo','error');return;}
   if(!confirm('Se restaurarán las compras y listas tal como estaban antes de la última depuración (se pierden los cambios posteriores). ¿Continuar?'))return;
-  saveAllPurchases(JSON.parse(b.purchases));
+  const restored=JSON.parse(b.purchases);
+  undelete(restored.map(p=>p.id));
+  saveAllPurchases(restored);
   if(b.cats)saveCats(JSON.parse(b.cats));
   if(b.provs)saveProvs(JSON.parse(b.provs));
   localStorage.removeItem('mat_respaldo_predepuracion');
